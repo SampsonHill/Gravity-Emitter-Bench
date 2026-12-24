@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravity emitter bench</title>
+<meta name="claude:search" content="An interactive simulator for artificial gravity fields on a spacecraft. Place point, axis and toroidal emitters of positive or negative mass-energy, drag them around a field map, and read strength, direction and uniformity over a deck zone. Dark engineering-plot look with presets for warp-ring and deck-gravity layouts. Also called a gravity field sandbox or warp emitter layout tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* Plan: single-theme dark plotting console. Map on top (phone) or left (desktop), controls beside it. */
+:root{
+  color-scheme:dark;
+  --bg:#0f131b; --panel:#171c27; --line:#2a3242; --ink:#e7eaf0; --mute:#8d97aa;
+  --pos:#f0a65a; --neg:#5fb6f0; --zone:#7fd6a2; --warn:#e8c45c; --bad:#ef7f72;
+  --sans:"IBM Plex Sans",system-ui,sans-serif; --cond:"IBM Plex Sans Condensed","IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:1280px;margin:0 auto;padding:14px 16px 40px;display:grid;gap:14px}
+h1{font:600 22px/1.15 var(--cond);margin:0;letter-spacing:.01em}
+h2{font:600 13px/1 var(--cond);letter-spacing:.09em;text-transform:uppercase;color:var(--mute);margin:0 0 10px}
+.sub{color:var(--mute);margin:4px 0 0;max-width:62ch}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+select,input[type=number]{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;min-height:40px}
+select{width:100%}
+.btn{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 12px;min-height:40px;cursor:pointer}
+.btn:hover{border-color:var(--mute)}
+.btn.primary{border-color:var(--zone);color:var(--zone)}
+.seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{flex:1;background:var(--bg);border:0;border-right:1px solid var(--line);padding:8px 6px;min-height:40px;cursor:pointer;color:var(--mute)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--line);color:var(--ink);font-weight:500}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.layout{display:grid;gap:14px}
+@media (min-width:980px){.layout{grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);align-items:start}.stagecol{position:sticky;top:12px}}
+.side{display:grid;gap:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Gravity emitter bench</h1>
+  <p class="sub">Place positive and negative mass-energy emitters, then read the gravity a crew would feel. The map is a slice through the ship; bow is to the right.</p>
+</header>
+
+<style>
+.preset{display:grid;gap:8px}
+.preset p{margin:0;color:var(--mute);max-width:75ch}
+.preset p b{color:var(--ink);font-weight:500}
+</style>
+<section class="panel preset">
+  <h2>Layout</h2>
+  <select id="preset" aria-label="Preset layout">
+    <option value="twin">Twin-ring tower (gravity and warp)</option>
+    <option value="keel">Keel and spine rods</option>
+    <option value="sandwich">Deck sandwich (nested rings)</option>
+    <option value="midring">Midships warp ring (negative)</option>
+    <option value="habitat">Ring habitat without spin</option>
+    <option value="single">Single core</option>
+    <option value="pair">Two cores, near or far</option>
+    <option value="custom">Custom</option>
+  </select>
+  <p id="presetNote"></p>
+</section>
+
+<div class="layout">
+<div class="stagecol">
+<style>
+.stage{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b0e14}
+#map{display:block;width:100%;height:min(62vh,560px);touch-action:none;cursor:crosshair}
+@media (min-width:980px){#map{height:min(74vh,720px)}}
+.zoom{position:absolute;right:8px;top:8px;display:grid;gap:6px}
+.zoom button{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:rgba(15,19,27,.85);cursor:pointer;font:500 18px var(--mono)}
+.legend{display:flex;align-items:center;gap:10px;padding:8px 2px 0;color:var(--mute);font-size:12px}
+.bar{flex:1;height:10px;border-radius:5px;border:1px solid var(--line);background:linear-gradient(90deg,#10141c,#1c2c54 25%,#34608c 50%,#60a0a0 70%,#dcc878 85%,#fff4d6)}
+.ticks{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--mute);padding:2px 0 0}
+.read{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.read div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.read span{display:block;color:var(--mute);font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+.read b{font:500 15px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:520px){.read{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.layers{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;color:var(--mute);font-size:13px;align-items:center}
+.layers label{display:flex;gap:6px;align-items:center;min-height:32px}
+.layers select{width:auto;min-height:34px;padding:4px 8px}
+</style>
+  <div class="stage">
+    <canvas id="map" aria-label="Gravity field map. Drag emitters to move them, drag empty space to pan, tap to probe."></canvas>
+    <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit layout to view" style="font-size:12px">fit</button></div>
+  </div>
+  <div class="legend"><span id="legLabel">Strength</span><div class="bar"></div></div>
+  <div class="ticks" id="legTicks"><span>0.001 g</span><span>0.01</span><span>0.1</span><span>1 g</span><span>10 g</span></div>
+  <div class="read" aria-live="polite">
+    <div><span>Probe</span><b id="rPos">tap map</b></div>
+    <div><span>Strength</span><b id="rMag">–</b></div>
+    <div><span>Pull direction</span><b id="rDir">–</b></div>
+    <div><span>Head to foot</span><b id="rTide">–</b></div>
+  </div>
+  <div class="layers">
+    <label>Colour <select id="heatMode"><option value="mag">strength</option><option value="tide">head-to-foot change</option></select></label>
+    <label><input type="checkbox" id="lyArrows" checked> arrows</label>
+    <label><input type="checkbox" id="lyCont" checked> contours</label>
+    <label><input type="checkbox" id="lySpread" checked> spread radius</label>
+  </div>
+</div>
+
+<div class="side">
+<style>
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:36px;cursor:pointer;font:500 13px var(--mono)}
+.chip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.chip[aria-pressed=true]{border-color:var(--ink)}
+.adds{display:flex;gap:6px;flex-wrap:wrap}
+.ed{display:grid;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.row{display:grid;gap:4px}
+.row .top{display:flex;justify-content:space-between;gap:8px;color:var(--mute);font-size:13px}
+.row output{font:500 13px var(--mono);color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--ink);min-height:28px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.two label{display:grid;gap:4px;color:var(--mute);font-size:13px}
+.two input{width:100%}
+.hint{color:var(--mute);font-size:12.5px;margin:0}
+</style>
+  <section class="panel">
+    <h2>Emitters</h2>
+    <div class="chips" id="chips"></div>
+    <div class="adds">
+      <button class="btn" data-add="point">+ Point</button>
+      <button class="btn" data-add="axis">+ Axis</button>
+      <button class="btn" data-add="torus">+ Torus</button>
+    </div>
+    <div class="ed" id="editor"></div>
+  </section>
+
+<style>
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.tile{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0}
+.tile span{display:block;color:var(--mute);font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+.tile b{font:500 17px var(--mono);font-variant-numeric:tabular-nums}
+.pill{display:inline-block;margin-top:4px;font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid currentColor}
+.ok{color:var(--zone)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.totals{display:grid;gap:4px;font:13px var(--mono);color:var(--mute)}
+.totals b{color:var(--ink);font-weight:500}
+</style>
+  <section class="panel">
+    <h2>Deck zone</h2>
+    <div class="tiles">
+      <div class="tile"><span>Average</span><b id="zMean">–</b><br><span class="pill" id="zMeanP">–</span></div>
+      <div class="tile"><span>Variation</span><b id="zVar">–</b><br><span class="pill" id="zVarP">–</span></div>
+      <div class="tile"><span>Max tilt</span><b id="zTilt">–</b><br><span class="pill" id="zTiltP">–</span></div>
+    </div>
+    <div class="row"><div class="top"><span>Floor is toward</span></div>
+      <div class="seg" id="zDown">
+        <button data-d="down">bottom</button><button data-d="left">aft</button><button data-d="right">bow</button><button data-d="up">top</button>
+      </div>
+    </div>
+    <p class="hint" style="margin:10px 0">Drag the green box on the map to move it; drag its corner to resize.</p>
+    <button class="btn primary" id="norm">Scale all strengths so the deck averages 1 g</button>
+  </section>
+
+  <section class="panel">
+    <h2>Totals</h2>
+    <div class="totals" id="totals"></div>
+  </section>
+</div>
+</div>
+
+<style>
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+summary{cursor:pointer;font:600 13px var(--cond);letter-spacing:.09em;text-transform:uppercase;color:var(--mute)}
+details ul{margin:10px 0 0;padding-left:18px;max-width:78ch;display:grid;gap:8px}
+details a{color:var(--neg)}
+details b{font-weight:500}
+</style>
+<details open>
+  <summary>What the model assumes, and where it comes from</summary>
+  <ul>
+    <li><b>Weak-field general relativity.</b> Each emitter is a smooth concentration of mass-energy and the field is the Newtonian sum of all of them. That limit holds whenever the potential is tiny compared with c², and here it always is: 10¹⁶ kg at 10 m gives a ratio near 7×10⁻¹³.</li>
+    <li><b>Spread radius.</b> The energy is not a dot on the emitter. It is a soft blob (a Plummer profile) whose core radius you set. Inside that radius the pull rises linearly from zero; outside it falls as the inverse square. Rods and rings are built in true 3D and the map slices through their centre plane.</li>
+    <li><b>Scale.</b> One g at 10 m takes about 1.5×10¹³ kg of mass-energy, the mass of a rocky asteroid roughly 2.4 km across, or 1.3×10³⁰ J. The Totals panel keeps that number in front of you.</li>
+    <li><b>Negative energy and negative matter give the same map.</b> Both repel every test body (<a href="https://doi.org/10.1103/RevModPhys.29.423">Bondi 1957</a>). Bondi-type negative matter differs only in how the emitter itself moves: it also has negative inertia, which gives the runaway pair studied by <a href="https://lweb.cfa.harvard.edu/~loeb/forward1990.pdf">Forward 1990</a>. The gravity profile on deck is unchanged, so there is no separate switch for it.</li>
+    <li><b>Pressure does change the map.</b> In general relativity the source of gravity is energy density plus three times pressure (<a href="https://arxiv.org/abs/gr-qc/0510041">Ehlers et al. 2005</a>). Vacuum-like energy has pressure equal to minus its energy density, so it acts at minus twice its energy: positive dark energy pushes. The Energy type control applies that factor. Caveat: for a static, fully contained blob the container stresses cancel the pressure term far away, so read this as the field inside the distortion and as a dial for your fiction.</li>
+    <li><b>Gravity and warp are two parts of one metric.</b> Deck gravity is a gradient in the lapse, the rate of time, which is what this tool draws. Warp transport lives in the shift, which is sourced by energy in motion. <a href="https://arxiv.org/abs/gr-qc/0009013">Alcubierre 1994</a> needs negative energy in a torus around the ship, square to the direction of travel, and space inside the bubble is flat, so a warp field alone leaves the crew in free fall. <a href="https://arxiv.org/abs/gr-qc/0110086">Natário 2002</a> showed the expansion and contraction are optional. <a href="https://arxiv.org/abs/2405.02709">Fuchs et al. 2024</a> built a slower-than-light version from a positive-mass shell plus shift.</li>
+    <li><b>What the literature says against it.</b> <a href="https://arxiv.org/abs/gr-qc/9702026">Pfenning and Ford 1997</a> put the negative energy for a 100 m bubble near 6×10⁶² kg times the speed factor; <a href="https://arxiv.org/abs/gr-qc/9905084">Van Den Broeck 1999</a> cut that by reshaping the bubble. <a href="https://arxiv.org/abs/2105.03079">Santiago, Schuster and Visser 2022</a> argue every faster-than-light warp drive must break the null energy condition, including the positive-energy proposals of Lentz, Bobrick and Martire, and Fell and Heisenberg.</li>
+    <li><b>Left out.</b> Frame dragging, time dilation, the shift itself, and the structural load the emitters put on each other. Forward's 1963 paper "Guidelines to antigravity" (Am. J. Phys. 31, 166) covers the frame-dragging route, which also favours toroids.</li>
+  </ul>
+</details>
+</div>
+
+<script>
+//<core>
+const G=6.674e-11, G0=9.80665, C2=8.98755e16;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function effMass(e){return e.m*(1+3*e.w);}
+function buildSamples(ems){
+  const arr=[];
+  for(const e of ems){
+    const M=G*effMass(e), a2=e.a*e.a, th=e.ang*Math.PI/180, c=Math.cos(th), s=Math.sin(th);
+    if(e.type==='point'){arr.push(e.x,e.y,a2,M);}
+    else if(e.type==='axis'){
+      const n=clamp(Math.ceil(e.L/(0.4*e.a)),2,140);
+      for(let i=0;i<n;i++){const t=(i+.5)/n-.5;arr.push(e.x+c*e.L*t,e.y+s*e.L*t,a2,M/n);}
+    }else{
+      const n=clamp(Math.ceil(2*Math.PI*e.R/(0.4*e.a)),12,180);
+      for(let i=0;i<n;i++){
+        const p=2*Math.PI*(i+.5)/n, cp=Math.cos(p), sp=Math.sin(p);
+        if(e.face)arr.push(e.x+e.R*cp,e.y+e.R*sp,a2,M/n);
+        else arr.push(e.x-s*e.R*cp,e.y+c*e.R*cp,e.R*e.R*sp*sp+a2,M/n);
+      }
+    }
+  }
+  return new Float64Array(arr);
+}
+const _g=[0,0];
+function fieldAt(S,x,y){
+  let gx=0,gy=0;
+  for(let k=0;k<S.length;k+=4){
+    const dx=x-S[k],dy=y-S[k+1],r2=dx*dx+dy*dy+S[k+2],inv=1/Math.sqrt(r2),f=S[k+3]*inv*inv*inv;
+    gx-=f*dx;gy-=f*dy;
+  }
+  _g[0]=gx;_g[1]=gy;return _g;
+}
+const DOWN={down:[0,-1],up:[0,1],left:[-1,0],right:[1,0]};
+function zoneStats(S,z){
+  const d=DOWN[z.down];let sum=0,mn=Infinity,mx=0,tmax=0,n=0;
+  for(let j=0;j<9;j++)for(let i=0;i<15;i++){
+    const g=fieldAt(S,z.x+z.w*(i+.5)/15,z.y+z.h*(j+.5)/9),m=Math.hypot(g[0],g[1]);
+    sum+=m;mn=Math.min(mn,m);mx=Math.max(mx,m);
+    if(m>0){const a=Math.acos(clamp((g[0]*d[0]+g[1]*d[1])/m,-1,1))*180/Math.PI;tmax=Math.max(tmax,a);}
+    n++;
+  }
+  const mean=sum/n;
+  return {mean:mean/G0,vari:mean>0?(mx-mn)/mean:0,tilt:tmax};
+}
+function tideAt(S,x,y){ // change in g across 2 m along the pull direction, in g
+  const g=fieldAt(S,x,y),gx=g[0],gy=g[1],m=Math.hypot(gx,gy);if(!m)return 0;
+  const ux=gx/m,uy=gy/m;
+  const a=fieldAt(S,x+ux,y+uy),ax=a[0],ay=a[1];
+  const b=fieldAt(S,x-ux,y-uy);
+  return Math.hypot(ax-b[0],ay-b[1])/G0;
+}
+const E=(type,x,y,m,o={})=>Object.assign({type,x,y,m,a:6,L:60,ang:0,R:30,face:false,w:0},o);
+const PRESETS={
+  twin:{norm:1,span:190,zone:{x:-14,y:-14,w:28,h:28,down:'left'},
+    em:()=>{const R=30,d=Math.sqrt(6)*R;return[E('torus',-d/2,0,2e14,{R}),E('torus',d/2,0,-2e14,{R})];},
+    note:"<b>Decks stacked like a tower, floor toward the stern.</b> A positive ring aft and a negative ring forward both push the same way along the hull. Spaced √6 × the ring radius apart, the field at the midpoint is as flat as two rings can make it, the gravity cousin of a Helmholtz coil. Net mass is zero, so the pull dies off with the cube of distance and barely disturbs ships nearby. <b>Warp reading:</b> these are the same fore and aft stations where an Alcubierre bubble contracts and expands space. Fiction hook: gravity mode holds the energy still; drive mode sets it circulating around each ring, turning static pull into shift."},
+  keel:{norm:1,span:190,zone:{x:-35,y:-6,w:70,h:12,down:'down'},
+    em:()=>[E('axis',0,-14,2e14,{L:110}),E('axis',0,14,-2e14,{L:110})],
+    note:"<b>Decks parallel to the hull, like an aircraft.</b> A positive rod under the floor and a negative rod over the ceiling. Strong and simple, but a rod's pull fades with height, so watch the head-to-foot figure and widen the spread to soften it. <b>Warp reading:</b> rods are a poor fit for a bubble, which wants rings; this suits ships that carry a separate drive."},
+  sandwich:{norm:1,span:150,zone:{x:-20,y:-5,w:40,h:10,down:'down'},
+    em:()=>[E('torus',0,-12,1e14,{R:14,ang:90,a:7}),E('torus',0,-12,2.4e14,{R:32,ang:90,a:7}),E('torus',0,12,-1e14,{R:14,ang:90,a:7}),E('torus',0,12,-2.4e14,{R:32,ang:90,a:7})],
+    note:"<b>The most even deck gravity.</b> Nested rings below (positive) and above (negative) stand in for two flat plates. Like a capacitor, the field is uniform between them and nearly cancels outside. Add a third ring to each layer to flatten it further. <b>Warp reading:</b> the outer ring pair can double as the bubble torus; the inner pair is gravity-only trim."},
+  midring:{norm:0,span:170,zone:{x:-12,y:-8,w:24,h:16,down:'left'},
+    em:()=>[E('torus',0,0,-3e14,{R:38})],
+    note:"<b>The classic warp ring by itself.</b> One negative torus around the waist is the Alcubierre energy layout. At the centre the pull is nil; off-centre it nudges you gently toward the hull axis and away from the ring plane. A ship built this way cruises in free fall, which matches the flat interior of a warp bubble. To get decks, pair it with a second ring (see Twin-ring tower)."},
+  habitat:{norm:1,span:150,zone:{x:-10,y:-36,w:20,h:8,down:'down'},
+    em:()=>[E('torus',0,0,3e14,{R:46,face:true})],
+    note:"<b>Rim gravity with no rotation.</b> Seen face-on, one positive ring pulls everything inside it outward toward the rim, growing with radius like a spinning habitat but with no Coriolis effect. The floor is the inside of the outer hull. <b>Warp reading:</b> flip the ring negative and it is the bubble torus, so this hull shape is drive-ready."},
+  single:{norm:1,span:110,zone:{x:-8,y:12,w:16,h:5,down:'down'},
+    em:()=>[E('point',0,0,2e13,{a:4})],
+    note:"<b>Baseline.</b> One core pulls toward itself: inverse-square outside its spread radius, linear inside. Floors must curve around it, and gravity changes quickly with height."},
+  pair:{norm:1,span:130,zone:{x:-16,y:16,w:32,h:5,down:'down'},
+    em:()=>[E('point',-14,0,2e13,{a:4}),E('point',14,0,2e13,{a:4})],
+    note:"<b>Drag the two cores together and apart.</b> Far apart, each has its own well with a null point between them. Closer than about one spread radius they merge into a single source of the summed strength. Flip one negative to see a dipole: strong between, weak far away."}
+};
+function normalise(ems,zone){
+  const s=zoneStats(buildSamples(ems),zone);
+  if(s.mean>1e-9)for(const e of ems)e.m=clamp(Math.abs(e.m)/s.mean,1e6,1e18)*Math.sign(e.m);
+}
+function loadPreset(k){
+  const p=PRESETS[k],em=p.em();em.forEach((e,i)=>e.id=i+1);
+  const zone=Object.assign({},p.zone);if(p.norm)normalise(em,zone);
+  return {em,zone,view:{cx:0,cy:0,span:p.span},preset:k,sel:em[0].id,probe:null,nid:em.length+1};
+}
+//</core>
+
+let state, S=new Float64Array(0);
+const cv=document.getElementById('map'),ctx=cv.getContext('2d'),off=document.createElement('canvas'),octx=off.getContext('2d');
+let W=0,H=0,dpr=1,low=false,pend=false,hiTimer=0;
+const $=id=>document.getElementById(id);
+const k=()=>W/state.view.span;
+const sx=x=>(x-state.view.cx)*k()+W/2, sy=y=>H/2-(y-state.view.cy)*k();
+const wx=px=>(px-W/2)/k()+state.view.cx, wy=py=>(H/2-py)/k()+state.view.cy;
+const sup=n=>String(n).replace(/[-0-9]/g,c=>'⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]);
+function sci(v,u){if(!v)return '0 '+u;const e=Math.floor(Math.log10(Math.abs(v))),m=v/10**e;return m.toFixed(2)+'×10'+sup(e)+' '+u;}
+function fg(v){return v>=10?v.toFixed(1):v>=0.1?v.toFixed(2):v>=0.001?v.toFixed(4):v.toExponential(1);}
+
+const STOPS=[[0,16,20,28],[.25,28,44,84],[.5,52,96,140],[.7,96,160,160],[.85,220,200,120],[1,255,244,214]];
+function ramp(t,o,i){t=clamp(t,0,1);let a=STOPS[0],b=STOPS[1];for(let s=1;s<STOPS.length;s++){if(t<=STOPS[s][0]){a=STOPS[s-1];b=STOPS[s];break;}}
+  const f=(t-a[0])/(b[0]-a[0]||1);o[i]=a[1]+(b[1]-a[1])*f;o[i+1]=a[2]+(b[2]-a[2])*f;o[i+2]=a[3]+(b[3]-a[3])*f;o[i+3]=255;}
+
+function rebuild(){S=buildSamples(state.em);}
+function req(lowRes){low=!!lowRes;if(!pend){pend=true;requestAnimationFrame(()=>{pend=false;draw();});}
+  if(lowRes){clearTimeout(hiTimer);hiTimer=setTimeout(()=>req(false),160);}}
+
+function contour(v,nx,ny,lv,cw,ch){
+  ctx.beginPath();
+  for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){
+    const a=v[j*nx+i],b=v[j*nx+i+1],c=v[(j+1)*nx+i+1],d=v[(j+1)*nx+i];
+    const m=(a>lv)|((b>lv)<<1)|((c>lv)<<2)|((d>lv)<<3);if(m===0||m===15)continue;
+    const x0=(i+.5)*cw,y0=(j+.5)*ch,Tx=x0+cw*(lv-a)/(b-a),Ry=y0+ch*(lv-b)/(c-b),Bx=x0+cw*(lv-d)/(c-d),Ly=y0+ch*(lv-a)/(d-a),x1=x0+cw,y1=y0+ch;
+    const s=(p,q,r,t)=>{ctx.moveTo(p,q);ctx.lineTo(r,t);};
+    switch(m){case 1:case 14:s(x0,Ly,Tx,y0);break;case 2:case 13:s(Tx,y0,x1,Ry);break;case 3:case 12:s(x0,Ly,x1,Ry);break;case 4:case 11:s(x1,Ry,Bx,y1);break;case 6:case 9:s(Tx,y0,Bx,y1);break;case 7:case 8:s(x0,Ly,Bx,y1);break;case 5:s(x0,Ly,Tx,y0);s(x1,Ry,Bx,y1);break;case 10:s(Tx,y0,x1,Ry);s(x0,Ly,Bx,y1);break;}
+  }
+  ctx.stroke();
+}
+
+function draw(){
+  if(!W)return;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  const mode=$('heatMode').value,nx=low?(mode==='tide'?44:64):(mode==='tide'?110:150),ny=Math.max(8,Math.round(nx*H/W)),cw=W/nx,ch=H/ny;
+  const mag=new Float32Array(nx*ny),val=mode==='tide'?new Float32Array(nx*ny):mag;
+  const img=octx.createImageData(nx,ny);off.width=nx;off.height=ny;
+  const lo=mode==='tide'?-4:-3;
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const x=wx((i+.5)*cw),y=wy((j+.5)*ch),g=fieldAt(S,x,y),m=Math.hypot(g[0],g[1])/G0,q=j*nx+i;
+    mag[q]=m;let v=m;if(mode==='tide'){v=tideAt(S,x,y);val[q]=v;}
+    ramp((Math.log10(v+1e-12)-lo)/4,img.data,q*4);
+  }
+  octx.putImageData(img,0,0);ctx.imageSmoothingEnabled=true;ctx.drawImage(off,0,0,W,H);
+
+  // metre grid
+  const raw=90/k(),p10=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(m=>m*p10).find(s=>s>=raw);
+  ctx.lineWidth=1;ctx.strokeStyle='rgba(255,255,255,.06)';ctx.fillStyle='rgba(231,234,240,.5)';ctx.font='11px "IBM Plex Mono",monospace';ctx.beginPath();
+  for(let x=Math.ceil(wx(0)/step)*step;x<wx(W);x+=step){const p=Math.round(sx(x))+.5;ctx.moveTo(p,0);ctx.lineTo(p,H);ctx.fillText(Math.round(x)+' m',p+3,H-5);}
+  for(let y=Math.ceil(wy(H)/step)*step;y<wy(0);y+=step){const p=Math.round(sy(y))+.5;ctx.moveTo(0,p);ctx.lineTo(W,p);if(p<H-22)ctx.fillText(Math.round(y)+'',4,p-3);}
+  ctx.stroke();
+  ctx.fillText('aft ←   → bow',W/2-44,14);
+
+  if($('lyCont').checked){
+    const lv=mode==='tide'?[0.001,0.01,0.1]:[0.1,0.3,1,3];
+    for(const l of lv){const bold=mode==='mag'&&l===1;ctx.lineWidth=bold?1.8:1;ctx.strokeStyle=bold?'rgba(255,255,255,.9)':'rgba(255,255,255,.3)';contour(val,nx,ny,l,cw,ch);}
+  }
+  if($('lyArrows').checked){
+    const sp=W<520?26:30;ctx.lineWidth=1.2;
+    for(let py=sp/2;py<H;py+=sp)for(let px=sp/2;px<W;px+=sp){
+      const g=fieldAt(S,wx(px),wy(py)),m=Math.hypot(g[0],g[1]);if(!m)continue;
+      const t=clamp((Math.log10(m/G0)+3)/4,0,1);if(t<.04)continue;
+      const ux=g[0]/m,uy=-g[1]/m,len=sp*.42*(.4+.6*t),ex=px+ux*len,ey=py+uy*len,bx=px-ux*len,by=py-uy*len;
+      ctx.strokeStyle='rgba(255,255,255,'+(.18+.6*t)+')';ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(ex,ey);
+      ctx.moveTo(ex,ey);ctx.lineTo(ex-ux*4-uy*2.6,ey-uy*4+ux*2.6);ctx.moveTo(ex,ey);ctx.lineTo(ex-ux*4+uy*2.6,ey-uy*4-ux*2.6);ctx.stroke();
+    }
+  }
+  // deck zone
+  const z=state.zone,zx=sx(z.x),zy=sy(z.y+z.h),zw=z.w*k(),zh=z.h*k();
+  ctx.strokeStyle='#7fd6a2';ctx.lineWidth=1.6;ctx.setLineDash([6,4]);ctx.strokeRect(zx,zy,zw,zh);ctx.setLineDash([]);
+  ctx.fillStyle='#7fd6a2';ctx.fillRect(zx+zw-7,zy+zh-7,14,14);
+  const d=DOWN[z.down],mx_=zx+zw/2,my_=zy+zh/2,al=Math.min(18,Math.min(zw,zh)*.35);
+  ctx.beginPath();ctx.moveTo(mx_-d[0]*al,my_+d[1]*al);ctx.lineTo(mx_+d[0]*al,my_-d[1]*al);ctx.stroke();
+  ctx.beginPath();ctx.arc(mx_+d[0]*al,my_-d[1]*al,3.5,0,7);ctx.fill();
+  ctx.font='500 11px "IBM Plex Mono",monospace';ctx.fillText('DECK',zx+4,zy-5);
+
+  // emitters
+  for(const e of state.em){
+    const col=effMass(e)>=0?'#f0a65a':'#5fb6f0',sel=e.id===state.sel,X=sx(e.x),Y=sy(e.y),th=e.ang*Math.PI/180,c=Math.cos(th),s=Math.sin(th),K=k();
+    ctx.strokeStyle=col;ctx.fillStyle=col;
+    const blob=(px,py)=>{if($('lySpread').checked){ctx.lineWidth=1;ctx.globalAlpha=.45;ctx.setLineDash([3,4]);ctx.beginPath();ctx.arc(px,py,e.a*K,0,7);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;}};
+    ctx.lineWidth=sel?5:3.5;ctx.lineCap='round';
+    if(e.type==='point'){blob(X,Y);}
+    else if(e.type==='axis'){const hx=c*e.L/2*K,hy=-s*e.L/2*K;blob(X-hx,Y-hy);blob(X+hx,Y+hy);ctx.beginPath();ctx.moveTo(X-hx,Y-hy);ctx.lineTo(X+hx,Y+hy);ctx.stroke();}
+    else if(e.face){ctx.beginPath();ctx.arc(X,Y,e.R*K,0,7);ctx.stroke();blob(X+e.R*K,Y);}
+    else{const hx=-s*e.R*K,hy=-c*e.R*K;blob(X-hx,Y-hy);blob(X+hx,Y+hy);
+      ctx.globalAlpha=.4;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(X-hx,Y-hy);ctx.lineTo(X+hx,Y+hy);ctx.stroke();ctx.globalAlpha=1;
+      for(const q of[-1,1]){ctx.beginPath();ctx.arc(X+q*hx,Y+q*hy,sel?6:4.5,0,7);ctx.fill();}}
+    ctx.beginPath();ctx.arc(X,Y,sel?9:7,0,7);ctx.fillStyle='#0f131b';ctx.fill();ctx.lineWidth=sel?2.5:1.5;ctx.strokeStyle=sel?'#fff':col;ctx.stroke();
+    ctx.fillStyle=col;ctx.font='600 12px "IBM Plex Mono",monospace';ctx.fillText(effMass(e)>=0?'+':'−',X-3.5,Y+4);
+    ctx.font='500 11px "IBM Plex Mono",monospace';ctx.fillText(tag(e),X+12,Y-9);
+  }
+  // probe
+  if(state.probe){const px=sx(state.probe.x),py=sy(state.probe.y);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(px,py,6,0,7);ctx.moveTo(px-11,py);ctx.lineTo(px+11,py);ctx.moveTo(px,py-11);ctx.lineTo(px,py+11);ctx.stroke();}
+  readouts();
+}
+const tag=e=>({point:'P',axis:'A',torus:'T'})[e.type]+e.id;
+
+function pill(el,cls,txt){el.className='pill '+cls;el.textContent=txt;}
+function readouts(){
+  const p=state.probe;
+  if(p){const g=fieldAt(S,p.x,p.y),gx=g[0],gy=g[1],m=Math.hypot(gx,gy);
+    $('rPos').textContent=p.x.toFixed(1)+', '+p.y.toFixed(1)+' m';
+    $('rMag').textContent=fg(m/G0)+' g';
+    const a=Math.atan2(gx,-gy)*180/Math.PI;$('rDir').textContent=m?(Math.abs(a)<.5?'straight down':Math.abs(a).toFixed(0)+'° '+(a>0?'toward bow':'toward aft')):'–';
+    const t=tideAt(S,p.x,p.y);$('rTide').textContent=m?(100*t/(m/G0)).toFixed(1)+'% / 2 m':'–';
+  }else{$('rPos').textContent='tap map';$('rMag').textContent=$('rDir').textContent=$('rTide').textContent='–';}
+  const z=zoneStats(S,state.zone);
+  $('zMean').textContent=fg(z.mean)+' g';pill($('zMeanP'),z.mean>=.8&&z.mean<=1.2?'ok':z.mean>=.3&&z.mean<=1.6?'warn':'bad',z.mean<.3?'too light':z.mean>1.6?'too heavy':z.mean<.8?'light':z.mean>1.2?'heavy':'Earth-like');
+  $('zVar').textContent=(z.vari*100).toFixed(z.vari<.1?1:0)+'%';pill($('zVarP'),z.vari<=.1?'ok':z.vari<=.3?'warn':'bad',z.vari<=.1?'even':z.vari<=.3?'noticeable':'uneven');
+  $('zTilt').textContent=z.tilt.toFixed(1)+'°';pill($('zTiltP'),z.tilt<=3?'ok':z.tilt<=10?'warn':'bad',z.tilt<=3?'level':z.tilt<=10?'sloping':'steep');
+  let pos=0,neg=0,en=0;for(const e of state.em){const m=effMass(e);m>=0?pos+=m:neg+=m;en+=Math.abs(e.m);}
+  const net=pos+neg,bal=Math.abs(net)<.02*(pos-neg+1);
+  $('totals').innerHTML='<div>Attracting <b>'+sci(pos,'kg')+'</b></div><div>Repelling <b>'+sci(neg,'kg')+'</b></div><div>Net <b>'+(bal?'≈ 0 kg':sci(net,'kg'))+'</b> · '+(bal?'far field fades as 1/r³ or faster':'far field fades as 1/r²')+'</div><div>Energy held <b>'+sci(en*C2,'J')+'</b></div>';
+}
+
+function chips(){
+  $('chips').innerHTML=state.em.map(e=>'<button class="chip" data-id="'+e.id+'" aria-pressed="'+(e.id===state.sel)+'"><i style="background:'+(effMass(e)>=0?'var(--pos)':'var(--neg)')+'"></i>'+tag(e)+'</button>').join('');
+}
+const cur=()=>state.em.find(e=>e.id===state.sel);
+function rng(label,key,min,max,step,val,txt){return '<div class="row"><div class="top"><label for="ed-'+key+'">'+label+'</label><output id="out-'+key+'">'+txt+'</output></div><input type="range" id="ed-'+key+'" data-k="'+key+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'"></div>';}
+function segs(key,opts,val){return '<div class="seg">'+opts.map(o=>'<button data-seg="'+key+'" data-v="'+o[0]+'" aria-pressed="'+(String(o[0])===String(val))+'">'+o[1]+'</button>').join('')+'</div>';}
+function editor(){
+  const e=cur(),el=$('editor');if(!e){el.innerHTML='<p class="hint">Add an emitter, or tap one on the map.</p>';return;}
+  let h=segs('type',[['point','Point'],['axis','Axis'],['torus','Torus']],e.type)
+   +segs('sign',[[1,'Positive energy'],[-1,'Negative energy']],Math.sign(e.m)||1)
+   +rng('Strength (mass-energy)','m',9,17,.01,Math.log10(Math.abs(e.m)),sci(Math.abs(e.m),'kg'))
+   +rng('Spread radius of the distortion','a',1,60,.5,e.a,e.a+' m');
+  if(e.type==='axis')h+=rng('Length','L',2,300,1,e.L,e.L+' m')+rng('Angle','ang',0,180,1,e.ang,e.ang+'°');
+  if(e.type==='torus'){h+=rng('Ring radius','R',2,150,.5,e.R,e.R+' m')+segs('face',[[0,'Edge-on'],[1,'Face-on']],e.face?1:0);
+    if(!e.face)h+=rng('Ring axis angle (0° = along hull)','ang',0,180,1,e.ang,e.ang+'°');}
+  h+='<div class="two"><label>Position x (m)<input type="number" id="ed-x" data-k="x" step="0.5" value="'+e.x.toFixed(1)+'"></label><label>Position y (m)<input type="number" id="ed-y" data-k="y" step="0.5" value="'+e.y.toFixed(1)+'"></label></div>'
+   +'<div class="row"><div class="top"><label for="ed-w">Energy type</label><output>acts at ×'+(1+3*e.w).toFixed(0)+'</output></div><select id="ed-w" data-k="w"><option value="0">Matter-like, no pressure (×1)</option><option value="0.3333333333">Radiation-like (×2)</option><option value="-1">Vacuum or dark-energy-like (×−2)</option></select></div>'
+   +'<div class="adds"><button class="btn" id="dup">Duplicate</button><button class="btn" id="mir">Mirror copy, opposite sign</button><button class="btn" id="del">Remove</button></div>';
+  el.innerHTML=h;$('ed-w').value=String(e.w===0?0:e.w<0?-1:0.3333333333);
+}
+const UNIT={a:' m',L:' m',R:' m',ang:'°'};
+function changed(full){state.preset=full===false?state.preset:'custom';$('preset').value=state.preset;if(state.preset==='custom')$('presetNote').innerHTML='<b>Your own layout.</b> Pick a preset to start over.';rebuild();chips();req(true);save();}
+$('editor').addEventListener('input',ev=>{
+  const t=ev.target,key=t.dataset.k,e=cur();if(!key||!e)return;const v=parseFloat(t.value);if(isNaN(v))return;
+  if(key==='m'){e.m=(Math.sign(e.m)||1)*10**v;$('out-m').textContent=sci(Math.abs(e.m),'kg');}
+  else{e[key]=v;const o=$('out-'+key);if(o)o.textContent=v+UNIT[key];}
+  changed();if(key==='w')editor();
+});
+$('editor').addEventListener('click',ev=>{
+  const b=ev.target.closest('button'),e=cur();if(!b||!e)return;
+  if(b.dataset.seg){const v=b.dataset.v,s=b.dataset.seg;
+    if(s==='type')e.type=v;else if(s==='sign')e.m=Math.abs(e.m)*(+v);else if(s==='face')e.face=v==='1';
+    changed();editor();return;}
+  if(b.id==='del'){state.em=state.em.filter(x=>x!==e);state.sel=state.em[0]?state.em[0].id:null;}
+  if(b.id==='dup'||b.id==='mir'){const n=Object.assign({},e,{id:state.nid++});if(b.id==='dup'){n.x+=10;n.y+=10;}else{n.x=-e.x;n.y=-e.y;n.m=-e.m;if(e.x===0&&e.y===0)n.y=20;}state.em.push(n);state.sel=n.id;}
+  changed();editor();
+});
+$('chips').addEventListener('click',ev=>{const b=ev.target.closest('[data-id]');if(!b)return;state.sel=+b.dataset.id;chips();editor();req(false);});
+document.querySelectorAll('[data-add]').forEach(b=>b.addEventListener('click',()=>{
+  const e=E(b.dataset.add,state.view.cx,state.view.cy,1e14);e.id=state.nid++;state.em.push(e);state.sel=e.id;changed();editor();}));
+$('zDown').addEventListener('click',ev=>{const b=ev.target.closest('[data-d]');if(!b)return;state.zone.down=b.dataset.d;zoneUI();req(false);save();});
+function zoneUI(){document.querySelectorAll('#zDown button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.d===state.zone.down));}
+$('norm').addEventListener('click',()=>{normalise(state.em,state.zone);changed();editor();});
+$('preset').addEventListener('change',ev=>{if(ev.target.value==='custom')return;boot(loadPreset(ev.target.value));save();});
+for(const id of['heatMode','lyArrows','lyCont','lySpread'])$(id).addEventListener('change',()=>{legend();req(false);});
+function legend(){const t=$('heatMode').value==='tide';$('legLabel').textContent=t?'Change over 2 m':'Strength';
+  $('legTicks').innerHTML=(t?['0.0001 g','0.001','0.01','0.1','1 g']:['0.001 g','0.01','0.1','1 g','10 g']).map(s=>'<span>'+s+'</span>').join('');}
+function zoom(f,px,py){const v=state.view,x=px==null?v.cx:wx(px),y=py==null?v.cy:wy(py),ns=clamp(v.span*f,8,3000),r=ns/v.span;v.cx=x+(v.cx-x)*r;v.cy=y+(v.cy-y)*r;v.span=ns;req(true);}
+$('zin').onclick=()=>zoom(.75);$('zout').onclick=()=>zoom(1.33);
+$('zfit').onclick=()=>{let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;const z=state.zone;
+  const add=(x,y,r)=>{a=Math.min(a,x-r);b=Math.max(b,x+r);c=Math.min(c,y-r);d=Math.max(d,y+r);};
+  add(z.x,z.y,0);add(z.x+z.w,z.y+z.h,0);for(const e of state.em)add(e.x,e.y,(e.type==='axis'?e.L/2:e.type==='torus'?e.R:0)+e.a);
+  state.view={cx:(a+b)/2,cy:(c+d)/2,span:Math.max((b-a)*1.25,(d-c)*1.25*W/H,20)};req(false);};
+
+// pointer handling
+const pts=new Map();let drag=null;
+function hit(px,py){
+  const z=state.zone,hx=sx(z.x+z.w),hy=sy(z.y),K=k();
+  if(Math.abs(px-hx)<18&&Math.abs(py-hy)<18)return {kind:'resize'};
+  let best=null,bd=24;
+  for(const e of state.em){const X=sx(e.x),Y=sy(e.y),th=e.ang*Math.PI/180,c=Math.cos(th),s=Math.sin(th);let d=Math.hypot(px-X,py-Y);
+    const seg=(hx,hy)=>{const l2=hx*hx+hy*hy||1,t=clamp(((px-X)*hx+(py-Y)*hy)/l2,-1,1);return Math.hypot(px-X-t*hx,py-Y-t*hy);};
+    if(e.type==='axis')d=Math.min(d,seg(c*e.L/2*K,-s*e.L/2*K));
+    if(e.type==='torus')d=Math.min(d,e.face?Math.abs(d-e.R*K):seg(-s*e.R*K,-c*e.R*K));
+    if(d<bd){bd=d;best=e;}}
+  if(best)return {kind:'em',e:best};
+  if(px>sx(z.x)&&px<hx&&py>sy(z.y+z.h)&&py<hy)return {kind:'zone'};
+  return {kind:'pan'};
+}
+const pos=ev=>{const r=cv.getBoundingClientRect();return [ev.clientX-r.left,ev.clientY-r.top];};
+cv.addEventListener('pointerdown',ev=>{
+  cv.setPointerCapture(ev.pointerId);const [px,py]=pos(ev);pts.set(ev.pointerId,[px,py]);
+  if(pts.size===2){const [p,q]=[...pts.values()];drag={kind:'pinch',d0:Math.hypot(p[0]-q[0],p[1]-q[1]),span0:state.view.span,moved:true};return;}
+  const h=hit(px,py);drag=Object.assign(h,{px,py,x0:wx(px),y0:wy(py),moved:false,v0:Object.assign({},state.view),z0:Object.assign({},state.zone)});
+  if(h.kind==='em'){drag.ex=h.e.x;drag.ey=h.e.y;if(state.sel!==h.e.id){state.sel=h.e.id;chips();editor();}req(true);}
+});
+cv.addEventListener('pointermove',ev=>{
+  if(!pts.has(ev.pointerId)||!drag)return;const [px,py]=pos(ev);pts.set(ev.pointerId,[px,py]);
+  if(drag.kind==='pinch'){if(pts.size<2)return;const [p,q]=[...pts.values()],d=Math.hypot(p[0]-q[0],p[1]-q[1])||1;state.view.span=clamp(drag.span0*drag.d0/d,8,3000);req(true);return;}
+  if(!drag.moved&&Math.hypot(px-drag.px,py-drag.py)<6)return;drag.moved=true;
+  const K=W/drag.v0.span,dx=(px-drag.px)/K,dy=-(py-drag.py)/K,r=v=>Math.round(v*2)/2;
+  if(drag.kind==='pan'){state.view.cx=drag.v0.cx-dx;state.view.cy=drag.v0.cy-dy;req(true);}
+  else if(drag.kind==='em'){drag.e.x=r(drag.ex+dx);drag.e.y=r(drag.ey+dy);const a=$('ed-x'),b=$('ed-y');if(a){a.value=drag.e.x.toFixed(1);b.value=drag.e.y.toFixed(1);}changed();}
+  else if(drag.kind==='zone'){state.zone.x=r(drag.z0.x+dx);state.zone.y=r(drag.z0.y+dy);req(true);}
+  else if(drag.kind==='resize'){const top=drag.z0.y+drag.z0.h,nw=Math.max(2,r(drag.z0.w+dx)),nh=Math.max(2,r(drag.z0.h-dy));state.zone.w=nw;state.zone.h=nh;state.zone.y=top-nh;req(true);}
+});
+function up(ev){
+  if(!pts.has(ev.pointerId))return;const [px,py]=pts.get(ev.pointerId);pts.delete(ev.pointerId);
+  if(drag&&!drag.moved&&(drag.kind==='pan'||drag.kind==='zone')){state.probe={x:wx(px),y:wy(py)};}
+  if(pts.size===0){drag=null;req(false);save();}
+}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',ev=>{ev.preventDefault();const [px,py]=pos(ev);zoom(ev.deltaY>0?1.12:.89,px,py);},{passive:false});
+
+function size(){const r=cv.getBoundingClientRect();if(!r.width)return;dpr=Math.min(window.devicePixelRatio||1,2);W=r.width;H=r.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);req(false);}
+new ResizeObserver(size).observe(cv);
+
+let saveT=0;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('gravbench.v1',JSON.stringify(state));}catch(e){}},300);}
+function boot(s){
+  state=s;$('preset').value=state.preset;
+  $('presetNote').innerHTML=PRESETS[state.preset]?PRESETS[state.preset].note:'<b>Your own layout.</b> Pick a preset to start over.';
+  rebuild();chips();editor();zoneUI();legend();size();req(false);
+}
+function start(d){
+  let s=d&&d.em?d:null;
+  if(!s){try{const j=JSON.parse(localStorage.getItem('gravbench.v1'));if(j&&j.em&&j.zone&&j.view)s=j;}catch(e){}}
+  boot(s||loadPreset('twin'));
+}
+const hot=window.claude&&window.claude.hot;
+if(hot){hot.snapshot(()=>state);}
+if(hot&&hot.ready)hot.ready(start);else start(hot&&hot.data||{});
+</script>
+</body>
+</html>

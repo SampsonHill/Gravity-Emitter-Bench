@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravity emitter bench 3D</title>
+<meta name="claude:search" content="A 3D simulator for artificial gravity fields on a spacecraft. Place point, axis and toroidal emitters of positive or negative mass-energy, move them with Blender-style G, R and S keys, and see field lines, vector arrows and automatically placed level decks wherever gravity is livable. Warns when a layout would make the ship drift. Save and share patterns, and export labelled decks for Blender or gravity volumes for Godot. Dark engineering look; a gravity field sandbox or warp emitter layout tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* Plan: same dark plotting console as the 2D bench. 3D scene on top (phone) or left (desktop), controls beside it. */
+:root{
+  color-scheme:dark;
+  --bg:#0f131b; --panel:#171c27; --line:#2a3242; --ink:#e7eaf0; --mute:#8d97aa;
+  --pos:#f0a65a; --neg:#5fb6f0; --zone:#7fd6a2; --warn:#e8c45c; --bad:#ef7f72;
+  --sans:"IBM Plex Sans",system-ui,sans-serif; --cond:"IBM Plex Sans Condensed","IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--sans)}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:1280px;margin:0 auto;padding:14px 16px 40px;display:grid;gap:14px}
+h1{font:600 22px/1.15 var(--cond);margin:0;letter-spacing:.01em}
+h2{font:600 13px/1 var(--cond);letter-spacing:.09em;text-transform:uppercase;color:var(--mute);margin:0 0 10px}
+.sub{color:var(--mute);margin:4px 0 0;max-width:62ch}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+select,input[type=number],input[type=text],textarea{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;min-height:40px}
+textarea{width:100%;font:12px var(--mono);resize:vertical}
+[hidden]{display:none!important}
+select{width:100%}
+.btn{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 12px;min-height:40px;cursor:pointer}
+.btn:hover{border-color:var(--mute)}
+.btn.primary{border-color:var(--zone);color:var(--zone)}
+.seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{flex:1;background:var(--bg);border:0;border-right:1px solid var(--line);padding:8px 6px;min-height:40px;cursor:pointer;color:var(--mute)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--line);color:var(--ink);font-weight:500}
+.layout{display:grid;gap:14px}
+@media (min-width:980px){.layout{grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);align-items:start}.stagecol{position:sticky;top:12px}}
+.side{display:grid;gap:14px}
+.row{display:grid;gap:4px}
+.row .top{display:flex;justify-content:space-between;gap:8px;color:var(--mute);font-size:13px}
+.row output{font:500 13px var(--mono);color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--ink);min-height:28px}
+.row output:not(.ro){cursor:text;border-bottom:1px dashed var(--mute);padding:0 2px}
+.row output:not(.ro):hover{border-bottom-color:var(--ink)}
+.num{width:124px;min-height:30px!important;padding:2px 6px!important;font:500 13px var(--mono);text-align:right;border-color:var(--ink)!important}
+
+.hint{color:var(--mute);font-size:12.5px;margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Gravity emitter bench 3D</h1>
+  <p class="sub">Place emitters anywhere in space and orbit the result. The small cone marks the bow; the coloured sheet is a slice through the field that you can move. Tap any underlined number to type an exact value.</p>
+</header>
+
+<style>
+.preset{display:grid;gap:8px}
+.preset p{margin:0;color:var(--mute);max-width:75ch}
+.preset p b{color:var(--ink);font-weight:500}
+</style>
+
+
+<div class="layout">
+<div class="stagecol">
+<style>
+.stage{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b0e14}
+#view{display:block;width:100%;height:min(62vh,560px);touch-action:none;cursor:default}
+@media (min-width:980px){#view{height:min(72vh,700px)}}
+.zoom{position:absolute;right:8px;top:8px;display:grid;gap:6px}
+.zoom button{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:rgba(15,19,27,.85);cursor:pointer;font:500 12px var(--mono)}
+.gest{position:absolute;left:10px;right:10px;bottom:8px;color:var(--mute);font-size:11.5px;pointer-events:none}
+.gest .touch{display:none}
+@media (pointer:coarse){.gest .keys{display:none}.gest .touch{display:inline}}
+.tools{position:absolute;left:8px;top:8px;display:grid;gap:6px;justify-items:start}
+.tools button{min-width:62px;height:36px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:rgba(15,19,27,.85);cursor:pointer;font:500 12px var(--mono)}
+.tools button[aria-pressed=true]{border-color:var(--ink);background:var(--line)}
+#axBtns{display:grid;grid-template-columns:repeat(3,36px);gap:6px}
+#axBtns button{min-width:0;width:36px}
+.hud{position:absolute;left:82px;right:60px;top:8px;background:rgba(15,19,27,.9);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:12.5px/1.4 var(--mono);pointer-events:none}
+.boxsel{position:absolute;border:1px dashed #fff;background:rgba(255,255,255,.08);pointer-events:none}
+#view:focus{outline:none}
+.legend{display:flex;align-items:center;gap:10px;padding:8px 2px 0;color:var(--mute);font-size:12px}
+.bar{flex:1;height:10px;border-radius:5px;border:1px solid var(--line);background:linear-gradient(90deg,#10141c,#1c2c54 25%,#34608c 50%,#60a0a0 70%,#dcc878 85%,#fff4d6)}
+.ticks{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--mute);padding:2px 0 0}
+.read{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.read div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.read span{display:block;color:var(--mute);font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+.read b{font:500 14px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:520px){.read{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.slice{display:grid;gap:10px;margin-top:10px}
+.layers{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mute);font-size:13px}
+.layers label{display:flex;gap:6px;align-items:center;min-height:32px}
+</style>
+  <div class="stage">
+    <canvas id="view" tabindex="0" aria-label="3D view of emitters and gravity field. With a mouse: left click to select an emitter or probe the slice, left-drag to box select, right-drag to orbit, middle-drag to pan, scroll to zoom. By touch: drag to orbit, two fingers to pan, pinch to zoom, tap to select or probe."></canvas>
+    <div class="zoom"><button id="vSide" aria-label="Side view">side</button><button id="vTop" aria-label="Top view">top</button><button id="vFront" aria-label="View from the bow">bow</button><button id="v34" aria-label="Three-quarter view">3/4</button></div>
+    <div class="tools" id="tools">
+      <button data-t="g" title="Move the selection (G)">Move</button><button data-t="r" title="Rotate the selection (R)">Rotate</button><button data-t="s" title="Scale ring radius or rod length (S)">Scale</button><button data-t="b" title="Box select (B)">Box</button>
+      <span id="axBtns" hidden><button data-ax="x" title="Lock to X, along the hull">X</button><button data-ax="y" title="Lock to Y, up">Y</button><button data-ax="z" title="Lock to Z, across the beam">Z</button><button data-ok="1" title="Confirm">&#10003;</button><button data-ok="0" title="Cancel">&#10005;</button></span>
+    </div>
+    <div class="hud" id="hud" hidden></div>
+    <div class="boxsel" id="boxsel" hidden></div>
+    <div class="gest"><span class="touch">drag: orbit · two fingers: pan · pinch: zoom · tap: select</span><span class="keys">right-drag: orbit · middle-drag or Shift+right-drag: pan · scroll: zoom · left click or drag: select (Shift adds)<br>G move · R rotate · S scale · X/Y/Z lock axis (Y is up) · B box select · A all · Shift+D duplicate · Del remove · Ctrl+Z undo</span></div>
+  </div>
+  <div class="legend"><span>Slice strength</span><div class="bar"></div></div>
+  <div class="ticks"><span>0.001 g</span><span>0.01</span><span>0.1</span><span>1 g</span><span>10 g</span></div>
+  <div class="read" aria-live="polite">
+    <div><span>Probe x, y, z</span><b id="rPos">tap slice</b></div>
+    <div><span>Strength</span><b id="rMag">–</b></div>
+    <div><span>Off deck-down by</span><b id="rDir">–</b></div>
+    <div><span>Head to foot</span><b id="rTide">–</b></div>
+  </div>
+  <p class="hint warn" id="drift" role="status" style="margin-top:8px" hidden></p>
+  <div class="slice panel">
+    <h2 style="margin:0">Slice and layers</h2>
+    <div class="seg" id="sPlane"><button data-p="side">Side</button><button data-p="plan">Deck plan</button><button data-p="cross">Cross-section</button></div>
+    <div class="row"><div class="top"><label for="sOff" id="sOffL">Slice position</label><output id="sOffO">0 m</output></div><input type="range" id="sOff" min="-100" max="100" step="1" value="0"></div>
+    <div class="row"><div class="top"><label for="sExt">Mapped volume, edge length</label><output id="sExtO">190 m</output></div><input type="range" id="sExt" min="40" max="500" step="10" value="190"></div>
+    <div class="row"><div class="top"><span>Show the field as</span></div>
+      <div class="seg" id="fMode"><button data-f="lines">Field lines</button><button data-f="arrows">Arrow grid</button><button data-f="off">Neither</button></div></div>
+    <div id="arrCtl" style="display:grid;gap:10px">
+      <div class="row"><div class="top"><label for="aN">Arrows per side</label><output id="aNO">8</output></div><input type="range" id="aN" min="4" max="16" step="1" value="8"></div>
+      <div class="layers"><label><input type="checkbox" id="aHi"> highlight arrows at 1 g (0.9 to 1.1 g)</label><label><input type="checkbox" id="aNorm"> make all arrows the same length</label></div>
+      <p class="hint" id="aHiInfo"></p>
+    </div>
+    <div class="layers">
+      <label><input type="checkbox" id="lyDecks" checked> decks</label>
+      <label><input type="checkbox" id="lySlice" checked> slice</label>
+      <label><input type="checkbox" id="lyShell"> 1 g surface</label>
+      <label><input type="checkbox" id="lySpread"> spread radius</label>
+    </div>
+  </div>
+</div>
+
+<div class="side">
+<section class="panel preset">
+  <h2>Layout</h2>
+  <select id="preset" aria-label="Preset layout">
+    <option value="twin">Twin-ring tower (gravity and warp)</option>
+    <option value="spineIn">Coaxial spine, 6 outer rods, floors face the spine</option>
+    <option value="spineOut">Coaxial spine, 6 outer rods, floors face the hull</option>
+    <option value="spineIn4">Coaxial spine, 4 outer rods, floors face the spine</option>
+    <option value="spineOut4">Coaxial spine, 4 outer rods, floors face the hull</option>
+    <option value="spineIn3">Coaxial spine, 3 outer rods, floors face the spine</option>
+    <option value="spineOut3">Coaxial spine, 3 outer rods, floors face the hull</option>
+    <option value="cage">Four-rod cage</option>
+    <option value="keel">Keel and spine rods</option>
+    <option value="sandwich">Deck sandwich (nested rings)</option>
+    <option value="midring">Midships warp ring (negative)</option>
+    <option value="habitat">Ring habitat without spin</option>
+    <option value="single">Single core</option>
+    <option value="pair">Two cores, near or far</option>
+    <option value="mirTower">Mirrored twin-ring tower (no drift)</option>
+    <option value="mirSand">Mirrored deck sandwich (no drift)</option>
+    <option value="mirCage">Mirrored rod cage (no drift)</option>
+    <option value="custom">Custom</option>
+  </select>
+  <p id="presetNote"></p>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px">
+    <label for="scK" style="color:var(--mute);font-size:13px">Resize the whole layout by ×</label>
+    <input type="number" id="scK" value="2" min="0.05" max="200" step="any" style="width:90px">
+    <button class="btn" id="scGo">Resize</button>
+  </div>
+  <p class="hint" id="scInfo"></p>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px">
+    <input type="text" id="pName" placeholder="Pattern name" maxlength="60" aria-label="Pattern name" style="flex:1;min-width:150px">
+    <button class="btn" id="pSave">Save pattern file</button>
+    <button class="btn" id="pOpen">Open pattern file</button><input type="file" id="pFile" accept=".json,application/json" hidden>
+    <button class="btn" id="pCopy">Copy share code</button>
+    <button class="btn" id="pPaste">Paste share code</button>
+  </div>
+  <div id="pBox" hidden style="display:grid;gap:8px"><textarea id="pCode" rows="3" placeholder="Paste a share code here. It starts with GEB1:" aria-label="Share code"></textarea><div><button class="btn primary" id="pLoad">Load this code</button></div></div>
+  <p class="hint" id="pMsg"></p>
+</section>
+<style>
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;min-height:36px;cursor:pointer;font:500 13px var(--mono)}
+.chip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.chip[aria-pressed=true]{border-color:var(--ink)}
+.adds{display:flex;gap:6px;flex-wrap:wrap}
+.ed{display:grid;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+</style>
+  <section class="panel">
+    <h2>Emitters</h2>
+    <div class="chips" id="chips"></div>
+    <div class="adds">
+      <button class="btn" data-add="point">+ Point</button>
+      <button class="btn" data-add="axis">+ Axis</button>
+      <button class="btn" data-add="torus">+ Torus</button>
+    </div>
+    <div class="ed" id="editor"></div>
+  </section>
+
+<style>
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.tile{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-width:0}
+.tile span{display:block;color:var(--mute);font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+.tile b{font:500 17px var(--mono);font-variant-numeric:tabular-nums}
+.pill{display:inline-block;margin-top:4px;font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid currentColor}
+.ok{color:var(--zone)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.totals{display:grid;gap:4px;font:13px var(--mono);color:var(--mute)}
+.totals b{color:var(--ink);font-weight:500}
+.zed{display:grid;gap:10px;margin:12px 0}
+details.in{margin:12px 0}
+details.in summary{cursor:pointer;color:var(--mute);font-size:13px}
+</style>
+  <section class="panel">
+    <h2>Deck volume</h2>
+    <div class="tiles">
+      <div class="tile"><span>Average</span><b id="zMean">–</b><br><span class="pill" id="zMeanP">–</span></div>
+      <div class="tile"><span>Variation</span><b id="zVar">–</b><br><span class="pill" id="zVarP">–</span></div>
+      <div class="tile"><span>Max tilt</span><b id="zTilt">–</b><br><span class="pill" id="zTiltP">–</span></div>
+    </div>
+    <div class="row"><div class="top"><span>Floor is toward</span></div>
+      <div class="seg" id="zDown">
+        <button data-d="down">bottom</button><button data-d="left">aft</button><button data-d="right">bow</button><button data-d="up">top</button>
+      </div>
+    </div>
+    <details class="in"><summary>Move or resize the green box</summary><div class="zed" id="zoneEd"></div></details>
+    <button class="btn primary" id="norm">Scale all strengths so the deck averages 1 g</button>
+  </section>
+
+  <section class="panel">
+    <h2>Auto decks</h2>
+    <div class="layers" style="margin-bottom:8px"><label style="color:var(--ink)"><input type="checkbox" id="dOn" checked> Lay level floors wherever gravity is livable</label></div>
+    <p class="hint" id="dInfo" style="color:var(--ink);margin-bottom:10px"></p>
+    <button class="btn" id="dRe" style="margin-bottom:12px">Recalculate decks now</button>
+    <div class="zed" style="margin-top:0">
+      <div class="row"><div class="top"><label for="dMin">Lightest livable gravity</label><output id="dMinO"></output></div><input type="range" id="dMin" min="0.05" max="1" step="0.05"></div>
+      <div class="row"><div class="top"><label for="dMax">Heaviest livable gravity</label><output id="dMaxO"></output></div><input type="range" id="dMax" min="0.5" max="3" step="0.05"></div>
+      <div class="row"><div class="top"><label for="dH">Deck-to-deck height</label><output id="dHO"></output></div><input type="range" id="dH" min="2.5" max="20" step="0.5"></div>
+      <div class="row"><div class="top"><label for="dOp">Deck opacity</label><output id="dOpO"></output></div><input type="range" id="dOp" min="0.05" max="1" step="0.05"></div>
+      <div class="row"><div class="top"><label for="dP">Floor panel size (small = curved, large = flat facets)</label><output id="dPO"></output></div><input type="range" id="dP" min="2" max="20" step="0.5"></div>
+    </div>
+    <p class="hint"><span style="color:var(--neg)">■</span> light, under 0.8 g &nbsp; <span style="color:var(--zone)">■</span> Earth-like &nbsp; <span style="color:var(--warn)">■</span> heavy, over 1.2 g. Alternate decks are shaded darker. Decks are stacked along the plumb line through your probe, or the centre of the green box if there is no probe. If gravity there is out of range, the stack starts from the nearest livable spot. Decks redraw coarsely while you drag a slider and sharpen when you stop.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Export for Blender</h2>
+    <button class="btn primary" id="exp">Download 3D model (.zip with OBJ)</button>
+    <p class="hint" id="expMsg" style="color:var(--ink);margin-top:8px"></p>
+    <p class="hint" style="margin-top:8px">Includes the emitters, the deck box, the auto decks (one object per level, named with its gravity range and with the local gravity written on the floor in white numerals) and the field lines or arrows, whichever is showing. In Blender: unzip, then File › Import › Wavefront (.obj). Units are metres and up is preserved with the default import settings.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Export for Godot</h2>
+    <div class="row"><div class="top"><label for="gN">Gravity boxes per side</label><output id="gNO">8</output></div><input type="range" id="gN" min="4" max="16" step="1" value="8"></div>
+    <button class="btn primary" id="gExp" style="margin-top:10px">Download Godot 4 scene (.zip)</button>
+    <p class="hint" id="gMsg" style="color:var(--ink);margin-top:8px"></p>
+    <p class="hint" style="margin-top:8px">One scene file for Godot 4: a grid of Area3D gravity boxes filling the mapped volume, plus a script on the root node that returns the exact field at any point.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Totals</h2>
+    <div class="totals" id="totals"></div>
+    <button class="btn primary" id="bal" style="margin-top:12px">Balance positive and negative to net zero</button>
+    <div class="layers" style="margin-top:6px"><label><input type="checkbox" id="balAuto"> keep balanced while I edit</label></div>
+    <p class="hint" id="balMsg"></p>
+  </section>
+</div>
+</div>
+
+<style>
+details.notes{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+details.notes summary{cursor:pointer;font:600 13px var(--cond);letter-spacing:.09em;text-transform:uppercase;color:var(--mute)}
+details.notes ul{margin:10px 0 0;padding-left:18px;max-width:78ch;display:grid;gap:8px}
+details a{color:var(--neg)}
+details b{font-weight:500}
+</style>
+<details class="notes">
+  <summary>What the model assumes</summary>
+  <ul>
+    <li><b>Same physics as the 2D bench,</b> evaluated everywhere in space: weak-field general relativity, where the field is the Newtonian sum of smooth mass-energy concentrations. Each emitter element is a soft blob whose core is the spread radius.</li>
+    <li><b>Reading the scene.</b> Axes: x runs aft to bow, y is up, z is across the beam. Field lines follow the direction a dropped object would start to fall; brighter means stronger. The white dots mark the surface where the pull is exactly 1 g. Arrows on the slice show only the part of the pull that lies in the slice, so they shrink where the pull points through the sheet.</li>
+    <li><b>Auto decks.</b> A floor feels level when it is square to the pull, which makes it a surface of constant gravitational potential. The tool walks along the plumb line from a reference point, marks a deck at each chosen height step, then extends every deck sideways along its constant-potential surface for as far as the pull stays inside your livable range. Each panel is tilted to the local pull, so a large panel size shows the decks as flat plates at their own angles and a small one shows the true curve.</li>
+    <li><b>Energy type.</b> Gravity is sourced by energy density plus three times pressure, so vacuum-like energy acts at minus twice its energy (<a href="https://arxiv.org/abs/gr-qc/0510041">Ehlers et al. 2005</a>). Negative matter and negative energy give identical maps (<a href="https://doi.org/10.1103/RevModPhys.29.423">Bondi 1957</a>).</li>
+    <li><b>Warp link.</b> <a href="https://arxiv.org/abs/gr-qc/0009013">Alcubierre 1994</a> places negative energy in a torus around the ship, square to travel. That torus alone gives free fall inside; deck gravity needs a second, offset source. <a href="https://arxiv.org/abs/2405.02709">Fuchs et al. 2024</a> describe a slower-than-light version built from a positive-mass shell; <a href="https://arxiv.org/abs/2105.03079">Santiago, Schuster and Visser 2022</a> argue every faster-than-light version needs negative energy.</li>
+    <li><b>Drift warning.</b> Emitters fixed to the hull cannot push the ship steadily, because the forces between them cancel. But if positive energy sits at one end and negative at the other, the centre of mass lands far outside the ship. Switching on then shifts the hull, and a planet's uneven pull drags on it in orbit. The warning appears when the centre of mass falls outside the emitters; the hull's own mass is ignored. <a href="https://lweb.cfa.harvard.edu/~loeb/forward1990.pdf">Forward 1990</a> covers the case where the pair does drive a ship.</li>
+    <li><b>Left out.</b> Frame dragging, time dilation, the warp shift itself, and loads between emitters.</li>
+  </ul>
+</details>
+</div>
+
+<script src="lib/three.min.js"></script>
+<script>
+//<core>
+const G=6.674e-11, G0=9.80665, C2=8.98755e16;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function effMass(e){return e.m*(1+3*e.w);}
+function dirOf(e){const p=e.pit*Math.PI/180,y=e.yaw*Math.PI/180;return [Math.cos(p)*Math.cos(y),Math.sin(p),Math.cos(p)*Math.sin(y)];}
+function basis(d){ // two unit vectors square to d
+  const r=Math.abs(d[2])>.9?[0,1,0]:[0,0,1];
+  let u=[d[1]*r[2]-d[2]*r[1],d[2]*r[0]-d[0]*r[2],d[0]*r[1]-d[1]*r[0]];const l=Math.hypot(u[0],u[1],u[2]);u=[u[0]/l,u[1]/l,u[2]/l];
+  return [u,[d[1]*u[2]-d[2]*u[1],d[2]*u[0]-d[0]*u[2],d[0]*u[1]-d[1]*u[0]]];
+}
+function elemPoints(e,nMin,nMax,dens){ // points along the emitter's body
+  const d=dirOf(e),out=[];
+  if(e.type==='point')out.push([e.x,e.y,e.z]);
+  else if(e.type==='axis'){const n=clamp(Math.ceil(e.L/(dens*e.a)),nMin,nMax);for(let i=0;i<n;i++){const t=((i+.5)/n-.5)*e.L;out.push([e.x+d[0]*t,e.y+d[1]*t,e.z+d[2]*t]);}}
+  else{const [u,v]=basis(d),n=clamp(Math.ceil(2*Math.PI*e.R/(dens*e.a)),Math.max(nMin,12),nMax);
+    for(let i=0;i<n;i++){const p=2*Math.PI*(i+.5)/n,c=Math.cos(p)*e.R,s=Math.sin(p)*e.R;out.push([e.x+c*u[0]+s*v[0],e.y+c*u[1]+s*v[1],e.z+c*u[2]+s*v[2]]);}}
+  return out;
+}
+function buildSamples(ems){
+  const arr=[];
+  for(const e of ems){const pts=elemPoints(e,2,160,.4),M=G*effMass(e)/pts.length,a2=e.a*e.a;for(const p of pts)arr.push(p[0],p[1],p[2],a2,M);}
+  return new Float64Array(arr);
+}
+const _g=[0,0,0];
+function fieldAt(S,x,y,z){
+  let gx=0,gy=0,gz=0;
+  for(let k=0;k<S.length;k+=5){
+    const dx=x-S[k],dy=y-S[k+1],dz=z-S[k+2],r2=dx*dx+dy*dy+dz*dz+S[k+3],inv=1/Math.sqrt(r2),f=S[k+4]*inv*inv*inv;
+    gx-=f*dx;gy-=f*dy;gz-=f*dz;
+  }
+  _g[0]=gx;_g[1]=gy;_g[2]=gz;return _g;
+}
+function potAt(S,x,y,z){let p=0;for(let k=0;k<S.length;k+=5){const dx=x-S[k],dy=y-S[k+1],dz=z-S[k+2];p-=S[k+4]/Math.sqrt(dx*dx+dy*dy+dz*dz+S[k+3]);}return p;}
+function deckLevels(S,D,r,lim){ // potentials of decks stacked every D.H metres along the plumb line through r
+  const lv=[],ok=q=>{const g=fieldAt(S,q[0],q[1],q[2]),m=Math.hypot(g[0],g[1],g[2])/G0;return m>=D.gmin&&m<=D.gmax&&Math.abs(q[0])<lim&&Math.abs(q[1])<lim&&Math.abs(q[2])<lim;};
+  if(!ok(r))return lv;lv.push(potAt(S,r[0],r[1],r[2]));
+  for(const sg of[1,-1]){let q=r.slice();
+    for(let k=0;k<30;k++){const ns=Math.max(4,Math.ceil(D.H)),h=D.H/ns;let alive=true;
+      for(let i=0;i<ns;i++){const g=fieldAt(S,q[0],q[1],q[2]),m=Math.hypot(g[0],g[1],g[2]);if(!m){alive=false;break;}q=[q[0]+sg*g[0]/m*h,q[1]+sg*g[1]/m*h,q[2]+sg*g[2]/m*h];}
+      if(!alive||!ok(q))break;lv.push(potAt(S,q[0],q[1],q[2]));}}
+  return lv.sort((a,b)=>a-b);
+}
+function deckBuild(S,D,ref,ext,maxN){ // deck levels for every livable region, then their panels on a grid
+  const N=clamp(Math.round(ext/D.panel),10,maxN),c=ext/N,n3=N*N*N,v=new Float64Array(n3),mg=new Float32Array(n3),P=i=>(i+.5)*c-ext/2,out=[];let area=0;
+  for(let k=0;k<N;k++)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=(k*N+j)*N+i,x=P(i),y=P(j),z=P(k),g=fieldAt(S,x,y,z);mg[q]=Math.hypot(g[0],g[1],g[2])/G0;v[q]=potAt(S,x,y,z);}
+  const live=q=>mg[q]>=D.gmin&&mg[q]<=D.gmax,cell=q=>[P(q%N),P(Math.floor(q/N)%N),P(Math.floor(q/(N*N)))];
+  let lv=deckLevels(S,D,ref,ext/2),moved=false;
+  if(!lv.length){let best=-1,bd=Infinity;
+    for(let q=0;q<n3;q++)if(live(q)){const p=cell(q),d=(p[0]-ref[0])**2+(p[1]-ref[1])**2+(p[2]-ref[2])**2;if(d<bd){bd=d;best=q;}}
+    if(best<0)return {out,area,c,levels:0,none:true};
+    lv=deckLevels(S,D,cell(best),ext/2);if(!lv.length)lv=[v[best]];moved=true;}
+  for(let it=0;it<5&&lv.length<70;it++){ // reach livable pockets the first plumb line never passed through
+    const lo=lv[0],hi=lv[lv.length-1];let best=-1,bd=1;
+    for(let q=0;q<n3;q++)if(live(q)){const m=mg[q]*G0*D.H,d=(v[q]<lo?lo-v[q]:v[q]>hi?v[q]-hi:0)/m;if(d>bd){bd=d;best=q;}}
+    if(best<0)break;const extra=deckLevels(S,D,cell(best),ext/2).filter(L=>L<lo||L>hi);if(!extra.length)break;lv=lv.concat(extra).sort((x,y)=>x-y);}
+  const lo=lv[0],hi=lv[lv.length-1];
+  const edge=(a,b,x,y,z,ax)=>{if((a<lo&&b<lo)||(a>hi&&b>hi))return;
+    for(let n=0;n<lv.length;n++){const L=lv[n];if((a-L)*(b-L)>=0)continue;const q=[x,y,z];q[ax]+=c*(L-a)/(b-a);
+      const g=fieldAt(S,q[0],q[1],q[2]),m=Math.hypot(g[0],g[1],g[2]),w=m/G0;if(w<D.gmin||w>D.gmax)continue;
+      const nx=-g[0]/m,ny=-g[1]/m,nz=-g[2]/m;area+=c*c*Math.abs(ax===0?nx:ax===1?ny:nz);if(out.length<8*60000)out.push(q[0],q[1],q[2],nx,ny,nz,w,n);}};
+  for(let k=0;k<N;k++)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const q=(k*N+j)*N+i,a=v[q];
+    if(i<N-1)edge(a,v[q+1],P(i),P(j),P(k),0);if(j<N-1)edge(a,v[q+N],P(i),P(j),P(k),1);if(k<N-1)edge(a,v[q+N*N],P(i),P(j),P(k),2);}
+  return {out,area,c,levels:lv.length,moved};
+}
+const DOWN={down:[0,-1,0],up:[0,1,0],left:[-1,0,0],right:[1,0,0]};
+function zoneStats(S,z){
+  const d=DOWN[z.down];let sum=0,mn=Infinity,mx=0,tmax=0,n=0;
+  for(let a=0;a<7;a++)for(let b=0;b<5;b++)for(let c=0;c<7;c++){
+    const g=fieldAt(S,z.x+z.w*((a+.5)/7-.5),z.y+z.h*((b+.5)/5-.5),z.z+z.d*((c+.5)/7-.5)),m=Math.hypot(g[0],g[1],g[2]);
+    sum+=m;mn=Math.min(mn,m);mx=Math.max(mx,m);
+    if(m>0)tmax=Math.max(tmax,Math.acos(clamp((g[0]*d[0]+g[1]*d[1]+g[2]*d[2])/m,-1,1))*180/Math.PI);
+    n++;
+  }
+  const mean=sum/n;return {mean:mean/G0,vari:mean>0?(mx-mn)/mean:0,tilt:tmax};
+}
+function tideAt(S,x,y,z){
+  const g=fieldAt(S,x,y,z),gx=g[0],gy=g[1],gz=g[2],m=Math.hypot(gx,gy,gz);if(!m)return 0;
+  const ux=gx/m,uy=gy/m,uz=gz/m,a=fieldAt(S,x+ux,y+uy,z+uz),ax=a[0],ay=a[1],az=a[2],b=fieldAt(S,x-ux,y-uy,z-uz);
+  return Math.hypot(ax-b[0],ay-b[1],az-b[2])/G0;
+}
+const E=(type,x,y,z,m,o={})=>Object.assign({type,x,y,z,m,a:6,L:60,pit:0,yaw:0,R:30,w:0},o);
+const Z=(x,y,z,w,h,d,down)=>({x,y,z,w,h,d,down});
+const NUM={3:'Three',4:'Four',6:'Six'};
+const spineP=(n,sg)=>({norm:1,span:200,zone:sg>0?Z(0,14,0,60,6,10,'down'):Z(0,-20,0,60,6,10,'down'),
+  em:()=>{const o=[E('axis',0,0,0,sg*3e14,{L:130})];for(let i=0;i<n;i++){const a=n%2?Math.PI/2+2*Math.PI*i/n:2*Math.PI*(i+.5)/n;o.push(E('axis',0,34*Math.sin(a),34*Math.cos(a),-sg*3e14/n,{L:130}));}return o;},
+  note:sg>0?"<b>Decks are tubes wrapped around the spine; down is inward.</b> A positive spine pulls everything toward itself. "+NUM[n]+" negative rods projected around the outer hull balance the energy books and cancel most of the ship's pull on anything outside. Pull falls off with distance from the spine, so the livable band is a sleeve around it. The Max tilt figure is high only because the green box is flat while the true floor curves around the spine."+(n<6?" With only "+NUM[n].toLowerCase()+" rods the sleeve is no longer round: it bulges toward the gaps between rods, and more pull leaks outside than with six.":"")+" <b>Warp reading:</b> the same spine re-sorts its charge fore and aft to drive."
+   :"<b>Floors line the inside of the hull; down is outward.</b> A negative spine pushes everything away from itself, like a spin habitat with no spin, and the "+NUM[n].toLowerCase()+" positive hull rods add their own pull as you near them. The energy books balance. The green box sits in a gap between rods."+(n<6?" With only "+NUM[n].toLowerCase()+" rods the floor is strongly scalloped: it dips toward each rod and flattens in the gaps, so this suits a hull with "+NUM[n].toLowerCase()+" flat-ish deck faces, not a round one.":" Near each hull rod the floor dips toward it; more rods, or a wider spread, give a smoother floor.")});
+const PRESETS={
+  twin:{norm:1,span:190,zone:Z(0,0,0,24,24,24,'left'),
+    em:()=>{const R=30,d=Math.sqrt(6)*R;return[E('torus',-d/2,0,0,2e14,{R}),E('torus',d/2,0,0,-2e14,{R})];},
+    note:"<b>Decks stacked like a tower, floor toward the stern.</b> A positive ring aft and a negative ring forward both push the same way along the hull. Spaced √6 × the ring radius apart, the field between them is close to uniform through a full cube of deck space, not just on the centreline. Net mass is zero, so the pull fades fast outside the ship. <b>Warp reading:</b> the same fore and aft stations where an Alcubierre bubble contracts and expands space."},
+  spineIn:spineP(6,1),spineOut:spineP(6,-1),spineIn4:spineP(4,1),spineOut4:spineP(4,-1),spineIn3:spineP(3,1),spineOut3:spineP(3,-1),
+  cage:{norm:1,span:190,zone:Z(0,0,0,70,10,20,'down'),
+    em:()=>[E('axis',0,-16,-16,1e14,{L:120}),E('axis',0,-16,16,1e14,{L:120}),E('axis',0,16,-16,-1e14,{L:120}),E('axis',0,16,16,-1e14,{L:120})],
+    note:"<b>Wider decks than a single keel rod allows.</b> Two positive rods along the bilges and two negative rods along the upper hull corners. Splitting each rod in two keeps the pull close to vertical across a 20 m beam, where the keel-and-spine layout leans inward. Strength still drops with height, so keep decks few. Open the cross-section slice to see it."},
+  keel:{norm:1,span:190,zone:Z(0,0,0,70,12,12,'down'),
+    em:()=>[E('axis',0,-14,0,2e14,{L:110}),E('axis',0,14,0,-2e14,{L:110})],
+    note:"<b>Decks parallel to the hull.</b> A positive rod under the floor and a negative rod over the ceiling. Simple, but the pull leans inward as you walk toward the hull sides; the cross-section slice shows the lean. Compare with the four-rod cage."},
+  sandwich:{norm:1,span:160,zone:Z(0,0,0,40,10,40,'down'),
+    em:()=>[E('torus',0,-15,0,1e14,{R:14,pit:90,a:10}),E('torus',0,-15,0,5e14,{R:36,pit:90,a:10}),E('torus',0,15,0,-1e14,{R:14,pit:90,a:10}),E('torus',0,15,0,-5e14,{R:36,pit:90,a:10})],
+    note:"<b>Broad, level decks.</b> Nested rings below (positive) and above (negative) stand in for two flat plates, giving a round floor of near-uniform gravity. <b>Warp reading:</b> the outer ring pair can double as the bubble torus."},
+  midring:{norm:0,span:170,zone:Z(0,0,0,24,16,16,'left'),
+    em:()=>[E('torus',0,0,0,-3e14,{R:38})],
+    note:"<b>The classic warp ring by itself.</b> One negative torus around the waist. The pull is nil at the centre and only nudges you toward the hull axis and away from the ring plane, so the crew floats. Pair it with a second ring to get decks."},
+  habitat:{norm:1,span:160,zone:Z(0,-32,0,20,8,10,'down'),
+    em:()=>[E('torus',0,0,0,3e14,{R:46,yaw:90})],
+    note:"<b>Rim gravity with no rotation.</b> One positive ring pulls everything inside it outward toward the rim. Orbit the view to see the 1 g surface wrap the ring like a tyre: the usable floor is a band on the inside of the rim."},
+  single:{norm:1,span:110,zone:Z(0,14.5,0,16,5,16,'down'),
+    em:()=>[E('point',0,0,0,2e13,{a:4})],
+    note:"<b>Baseline.</b> One core pulls toward itself; the 1 g surface is a sphere. Floors must curve around it."},
+  pair:{norm:1,span:130,zone:Z(0,18.5,0,32,5,16,'down'),
+    em:()=>[E('point',-14,0,0,2e13,{a:4}),E('point',14,0,0,2e13,{a:4})],
+    note:"<b>Slide the two cores together and apart.</b> Far apart, each has its own 1 g sphere; closer, the spheres merge into a peanut and then one ball. Flip one negative for a dipole."},
+  mirTower:{norm:1,span:230,zone:Z(36.7,0,0,24,24,24,'left'),
+    em:()=>{const R=30,d=Math.sqrt(6)*R;return[E('torus',0,0,0,2e14,{R}),E('torus',-d,0,0,-1e14,{R}),E('torus',d,0,0,-1e14,{R})];},
+    note:"<b>Two towers back to back, floors toward midships.</b> A double-strength positive ring sits amidships with a negative ring at each end. The two halves balance, so the ship stays put when the gravity comes on. Crew in the bow half and the stern half have opposite downs. Gravity varies more than in the plain twin-ring tower: about 16% across the green box."},
+  mirSand:{norm:1,span:170,zone:Z(0,15,0,40,10,40,'down'),
+    em:()=>[[0,1],[30,-.5],[-30,-.5]].flatMap(p=>[E('torus',0,p[0],0,p[1]*1e14,{R:14,pit:90,a:10}),E('torus',0,p[0],0,p[1]*5e14,{R:36,pit:90,a:10})]),
+    note:"<b>Two deck stacks sharing one middle plate.</b> Double-strength positive rings lie on the centre plane, with negative rings above and below. Down is toward the middle from both sides, so the lower decks are upside down relative to the upper ones. The two halves balance, so the ship stays put when the gravity comes on."},
+  mirCage:{norm:1,span:200,zone:Z(0,16,0,70,10,20,'down'),
+    em:()=>[[0,1e14],[32,-.5e14],[-32,-.5e14]].flatMap(p=>[E('axis',0,p[0],-16,p[1],{L:120}),E('axis',0,p[0],16,p[1],{L:120})]),
+    note:"<b>The four-rod cage, mirrored through the keel plane.</b> Two double-strength positive rods run along the middle, with a negative pair above and another below. Down is toward the middle from both sides, so the lower decks are upside down relative to the upper ones. The two halves balance, so the ship stays put when the gravity comes on."}
+};
+function driftOf(ems){ // unit vector the hull is pushed along at switch-on, or null if the layout holds still
+  if(ems.length<2)return null;
+  const lo=[1e99,1e99,1e99],hi=[-1e99,-1e99,-1e99];let net=0,tot=0;
+  for(const e of ems){const m=effMass(e);net+=m;tot+=Math.abs(m);for(const q of elemPoints(e,2,24,3))for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],q[i]);hi[i]=Math.max(hi[i],q[i]);}}
+  const c=lo.map((v,i)=>(v+hi[i])/2),r=Math.hypot(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])/2,D=[0,0,0]; // D: mass times offset from the layout's centre
+  for(const e of ems){const m=effMass(e);D[0]+=m*(e.x-c[0]);D[1]+=m*(e.y-c[1]);D[2]+=m*(e.z-c[2]);}
+  const d=Math.hypot(D[0],D[1],D[2]);if(!(d>.01*tot*r)||d<=Math.abs(net)*r)return null; // centre of mass stays inside the layout
+  const s=net<-.02*tot?1:-1;return D.map(v=>s*v/d);
+}
+function normalise(ems,zone){
+  const s=zoneStats(buildSamples(ems),zone);
+  if(s.mean>1e-9)for(const e of ems)e.m=clamp(Math.abs(e.m)/s.mean,1e4,1e26)*Math.sign(e.m);
+}
+function loadPreset(k){
+  const p=PRESETS[k],em=p.em();em.forEach((e,i)=>e.id=i+1);
+  const zone=Object.assign({},p.zone);if(p.norm)normalise(em,zone);
+  return {em,zone,ext:p.span,slice:{plane:'side',off:0},cam:{az:.62,el:.38,r:p.span*1.9,t:[0,0,0]},preset:k,sel:em[0].id,probe:null,nid:em.length+1};
+}
+//</core>
+
+const $=id=>document.getElementById(id);
+const cv=$('view');
+let state,S=new Float64Array(0),renderer,scene,camera,pend=false,idleT=0;
+const sup=n=>String(n).replace(/[-0-9]/g,c=>'⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]);
+function sci(v,u){if(!v)return '0 '+u;const e=Math.floor(Math.log10(Math.abs(v))),m=v/10**e;return m.toFixed(2)+'×10'+sup(e)+' '+u;}
+function fg(v){return v>=10?v.toFixed(1):v>=0.1?v.toFixed(2):v>=0.001?v.toFixed(4):v.toExponential(1);}
+const STOPS=[[0,16,20,28],[.25,28,44,84],[.5,52,96,140],[.7,96,160,160],[.85,220,200,120],[1,255,244,214]];
+function ramp(t,o,i){t=clamp(t,0,1);let a=STOPS[0],b=STOPS[1];for(let s=1;s<STOPS.length;s++){if(t<=STOPS[s][0]){a=STOPS[s-1];b=STOPS[s];break;}}
+  const f=(t-a[0])/(b[0]-a[0]||1);o[i]=a[1]+(b[1]-a[1])*f;o[i+1]=a[2]+(b[2]-a[2])*f;o[i+2]=a[3]+(b[3]-a[3])*f;o[i+3]=255;}
+const PLANES={side:{U:[1,0,0],V:[0,1,0],N:[0,0,1],lab:'Slice position across the beam (z)'},plan:{U:[1,0,0],V:[0,0,-1],N:[0,1,0],lab:'Slice height (y)'},cross:{U:[0,0,1],V:[0,1,0],N:[1,0,0],lab:'Slice position along the hull (x)'}};
+
+// ---------- scene ----------
+let gEm,gZone,gLines,gShell,gArrows,gDecks,slicePlane,sliceTex,probeMark;
+const TC=document.createElement('canvas');TC.width=TC.height=512;const tctx=TC.getContext('2d');
+const off=document.createElement('canvas'),octx=off.getContext('2d');
+function initScene(){
+  renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});renderer.setClearColor(0x0b0e14);
+  scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(42,1,.5,8000);
+  scene.add(new THREE.HemisphereLight(0xffffff,0x1a2030,1.0));const dl=new THREE.DirectionalLight(0xffffff,.6);dl.position.set(1,2,1.5);scene.add(dl);
+  gEm=new THREE.Group();gZone=new THREE.Group();gLines=new THREE.Group();gShell=new THREE.Group();gArrows=new THREE.Group();gDecks=new THREE.Group();scene.add(gEm,gZone,gLines,gShell,gArrows,gDecks);
+  sliceTex=new THREE.CanvasTexture(TC);
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(12),3));
+  geo.setAttribute('uv',new THREE.BufferAttribute(new Float32Array([0,0,1,0,1,1,0,1]),2));geo.setIndex([0,1,2,0,2,3]);
+  slicePlane=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:sliceTex,side:THREE.DoubleSide,transparent:true,opacity:.86,depthWrite:false}));slicePlane.renderOrder=-1;scene.add(slicePlane);
+  probeMark=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshBasicMaterial({color:0xffffff}));scene.add(probeMark);
+  // hull axis with bow cone
+  const ax=new THREE.Group();ax.name='axis';scene.add(ax);
+}
+function clearGroup(g){while(g.children.length){const c=g.children.pop();c.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});}}
+function applyCam(){
+  const c=state.cam,ce=Math.cos(c.el);
+  camera.position.set(c.t[0]+c.r*ce*Math.sin(c.az),c.t[1]+c.r*Math.sin(c.el),c.t[2]+c.r*ce*Math.cos(c.az));
+  camera.near=c.r/500;camera.far=c.r*40+state.ext*10;camera.updateProjectionMatrix();camera.lookAt(c.t[0],c.t[1],c.t[2]);camera.updateMatrixWorld();
+}
+function render(){if(!pend){pend=true;requestAnimationFrame(()=>{pend=false;applyCam();renderer.render(scene,camera);});}}
+
+function buildEmitters(){
+  const selSet=new Set(selIds());clearGroup(gEm);const tube=Math.max(1,state.ext/130);
+  for(const e of state.em){
+    const act=e.id===state.sel,sel=act||selSet.has(e.id),col=effMass(e)>=0?0xf0a65a:0x5fb6f0;
+    const mat=new THREE.MeshStandardMaterial({color:col,emissive:col,emissiveIntensity:sel?.75:.25,roughness:.5});
+    const d=new THREE.Vector3(...dirOf(e));let m;
+    if(e.type==='point')m=new THREE.Mesh(new THREE.SphereGeometry(tube*1.8,20,14),mat);
+    else if(e.type==='axis'){m=new THREE.Mesh(new THREE.CylinderGeometry(tube,tube,e.L,14),mat);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d);}
+    else{m=new THREE.Mesh(new THREE.TorusGeometry(e.R,tube,10,72),mat);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),d);}
+    m.position.set(e.x,e.y,e.z);gEm.add(m);
+    if(act){const h=new THREE.Mesh(new THREE.SphereGeometry(tube*1.2,12,10),new THREE.MeshBasicMaterial({color:0xffffff}));h.position.copy(m.position);gEm.add(h);}
+    if($('lySpread').checked){
+      const sm=new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.1,depthWrite:false});let s;
+      if(e.type==='point')s=new THREE.Mesh(new THREE.SphereGeometry(e.a,20,14),sm);
+      else if(e.type==='axis'){s=new THREE.Mesh(new THREE.CylinderGeometry(e.a,e.a,e.L,20,1,true),sm);s.quaternion.copy(m.quaternion);}
+      else{s=new THREE.Mesh(new THREE.TorusGeometry(e.R,Math.min(e.a,e.R*.98),12,60),sm);s.quaternion.copy(m.quaternion);}
+      s.position.copy(m.position);gEm.add(s);
+    }
+  }
+  // hull axis marker
+  const ax=scene.getObjectByName('axis');clearGroup(ax);const h=state.ext/2;
+  ax.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-h,0,0),new THREE.Vector3(h,0,0)]),new THREE.LineBasicMaterial({color:0x8d97aa,transparent:true,opacity:.35})));
+  const cone=new THREE.Mesh(new THREE.ConeGeometry(tube*1.6,tube*5,12),new THREE.MeshBasicMaterial({color:0x8d97aa}));cone.rotation.z=-Math.PI/2;cone.position.set(h,0,0);ax.add(cone);
+}
+function buildZone(){
+  clearGroup(gZone);const z=state.zone;
+  const box=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(z.w,z.h,z.d)),new THREE.LineBasicMaterial({color:0x9ff0bf,depthTest:false}));box.renderOrder=5;box.position.set(z.x,z.y,z.z);gZone.add(box);
+  const d=DOWN[z.down],len=Math.min(z.w,z.h,z.d)*.45+2;
+  gZone.add(new THREE.ArrowHelper(new THREE.Vector3(...d),new THREE.Vector3(z.x-d[0]*len/2,z.y-d[1]*len/2,z.z-d[2]*len/2),len,0x9ff0bf,len*.35,len*.2));
+}
+function contour(v,n,lv,cw){
+  tctx.beginPath();
+  for(let j=0;j<n-1;j++)for(let i=0;i<n-1;i++){
+    const a=v[j*n+i],b=v[j*n+i+1],c=v[(j+1)*n+i+1],d=v[(j+1)*n+i];
+    const m=(a>lv)|((b>lv)<<1)|((c>lv)<<2)|((d>lv)<<3);if(m===0||m===15)continue;
+    const x0=(i+.5)*cw,y0=(j+.5)*cw,Tx=x0+cw*(lv-a)/(b-a),Ry=y0+cw*(lv-b)/(c-b),Bx=x0+cw*(lv-d)/(c-d),Ly=y0+cw*(lv-a)/(d-a),x1=x0+cw,y1=y0+cw;
+    const s=(p,q,r,t)=>{tctx.moveTo(p,q);tctx.lineTo(r,t);};
+    switch(m){case 1:case 14:s(x0,Ly,Tx,y0);break;case 2:case 13:s(Tx,y0,x1,Ry);break;case 3:case 12:s(x0,Ly,x1,Ry);break;case 4:case 11:s(x1,Ry,Bx,y1);break;case 6:case 9:s(Tx,y0,Bx,y1);break;case 7:case 8:s(x0,Ly,Bx,y1);break;case 5:s(x0,Ly,Tx,y0);s(x1,Ry,Bx,y1);break;case 10:s(Tx,y0,x1,Ry);s(x0,Ly,Bx,y1);break;}
+  }
+  tctx.stroke();
+}
+function buildSlice(low){
+  const P=PLANES[state.slice.plane],U=P.U,V=P.V,N=P.N,o=state.slice.off,ext=state.ext,h=ext/2;
+  slicePlane.visible=$('lySlice').checked;
+  const pos=slicePlane.geometry.attributes.position,cs=[[-1,-1],[1,-1],[1,1],[-1,1]];
+  cs.forEach((c,i)=>pos.setXYZ(i,N[0]*o+h*(c[0]*U[0]+c[1]*V[0]),N[1]*o+h*(c[0]*U[1]+c[1]*V[1]),N[2]*o+h*(c[0]*U[2]+c[1]*V[2])));
+  pos.needsUpdate=true;slicePlane.geometry.computeBoundingSphere();
+  if(!slicePlane.visible)return;
+  const n=low?44:112,mag=new Float32Array(n*n),img=octx.createImageData(n,n);off.width=off.height=n;
+  const at=(u,v)=>fieldAt(S,N[0]*o+u*U[0]+v*V[0],N[1]*o+u*U[1]+v*V[1],N[2]*o+u*U[2]+v*V[2]);
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const g=at(((i+.5)/n-.5)*ext,(.5-(j+.5)/n)*ext),m=Math.hypot(g[0],g[1],g[2])/G0;mag[j*n+i]=m;
+    ramp((Math.log10(m+1e-12)+3)/4,img.data,(j*n+i)*4);
+  }
+  octx.putImageData(img,0,0);tctx.imageSmoothingEnabled=true;tctx.drawImage(off,0,0,512,512);
+  const cw=512/n;
+  for(const l of[0.1,0.3,1,3]){tctx.lineWidth=l===1?2.4:1.2;tctx.strokeStyle=l===1?'rgba(255,255,255,.95)':'rgba(255,255,255,.32)';contour(mag,n,l,cw);}
+  const sp=32;tctx.lineWidth=1.5;
+  for(let py=sp/2;py<512;py+=sp)for(let px=sp/2;px<512;px+=sp){
+    const g=at((px/512-.5)*ext,(.5-py/512)*ext),m=Math.hypot(g[0],g[1],g[2]);if(!m)continue;
+    const t=clamp((Math.log10(m/G0)+3)/4,0,1);if(t<.04)continue;
+    const ux=(g[0]*U[0]+g[1]*U[1]+g[2]*U[2])/m,uy=-(g[0]*V[0]+g[1]*V[1]+g[2]*V[2])/m,len=sp*.42*(.4+.6*t),ex=px+ux*len,ey=py+uy*len;
+    const il=Math.hypot(ux,uy);if(il<.08)continue;const hx=ux/il,hy=uy/il;
+    tctx.strokeStyle='rgba(255,255,255,'+(.2+.6*t)+')';tctx.beginPath();tctx.moveTo(px-ux*len,py-uy*len);tctx.lineTo(ex,ey);
+    tctx.moveTo(ex,ey);tctx.lineTo(ex-hx*5-hy*3,ey-hy*5+hx*3);tctx.moveTo(ex,ey);tctx.lineTo(ex-hx*5+hy*3,ey-hy*5-hx*3);tctx.stroke();
+  }
+  tctx.strokeStyle='rgba(255,255,255,.35)';tctx.lineWidth=2;tctx.strokeRect(1,1,510,510);
+  sliceTex.needsUpdate=true;
+}
+function buildLines(){
+  clearGroup(gLines);if(state.field!=='lines')return;
+  const ext=state.ext,h=ext*.36,lim=ext*.62,step=ext/150,pos=[],col=[];
+  const cA=[70,96,150],cB=[255,238,196];
+  const trace=(x,y,z,sg)=>{let px=x,py=y,pz=z,lx=0,ly=0,lz=0;
+    for(let i=0;i<130;i++){
+      let g=fieldAt(S,px,py,pz),m=Math.hypot(g[0],g[1],g[2]);if(m<1e-6*G0)break;
+      let ux=sg*g[0]/m,uy=sg*g[1]/m,uz=sg*g[2]/m;
+      g=fieldAt(S,px+ux*step*.5,py+uy*step*.5,pz+uz*step*.5);const m2=Math.hypot(g[0],g[1],g[2]);if(!m2)break;
+      ux=sg*g[0]/m2;uy=sg*g[1]/m2;uz=sg*g[2]/m2;
+      if(i&&ux*lx+uy*ly+uz*lz<0)break;
+      const nx=px+ux*step,ny=py+uy*step,nz=pz+uz*step;
+      if(Math.abs(nx)>lim||Math.abs(ny)>lim||Math.abs(nz)>lim)break;
+      const t=clamp((Math.log10(m2/G0)+2.5)/3,0,1),r=(cA[0]+(cB[0]-cA[0])*t)/255,gg=(cA[1]+(cB[1]-cA[1])*t)/255,b=(cA[2]+(cB[2]-cA[2])*t)/255;
+      pos.push(px,py,pz,nx,ny,nz);col.push(r,gg,b,r,gg,b);px=nx;py=ny;pz=nz;lx=ux;ly=uy;lz=uz;
+    }};
+  for(let a=0;a<5;a++)for(let b=0;b<3;b++)for(let c=0;c<3;c++){
+    const x=(a/4-.5)*2*h,y=(b/2-.5)*1.3*h+ext*.011,z=(c/2-.5)*1.3*h+ext*.013;trace(x,y,z,1);trace(x,y,z,-1);}
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  gLines.add(new THREE.LineSegments(geo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.7})));
+}
+function buildShell(){
+  clearGroup(gShell);if(!$('lyShell').checked)return;
+  const N=40,ext=state.ext,c=ext/N,v=new Float32Array(N*N*N),pts=[];
+  const P=i=>(i+.5)*c-ext/2;
+  for(let k=0;k<N;k++)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const g=fieldAt(S,P(i),P(j),P(k));v[(k*N+j)*N+i]=Math.hypot(g[0],g[1],g[2])/G0-1;}
+  for(let k=0;k<N;k++)for(let j=0;j<N;j++)for(let i=0;i<N;i++){
+    const q=(k*N+j)*N+i,a=v[q];
+    if(i<N-1){const b=v[q+1];if(a*b<0)pts.push(P(i)+c*a/(a-b),P(j),P(k));}
+    if(j<N-1){const b=v[q+N];if(a*b<0)pts.push(P(i),P(j)+c*a/(a-b),P(k));}
+    if(k<N-1){const b=v[q+N*N];if(a*b<0)pts.push(P(i),P(j),P(k)+c*a/(a-b));}
+  }
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+  gShell.add(new THREE.Points(geo,new THREE.PointsMaterial({color:0xffffff,size:Math.max(.7,ext/260),transparent:true,opacity:.55,depthWrite:false})));
+}
+function buildArrows(){
+  clearGroup(gArrows);$('aHiInfo').textContent='';if(state.field!=='arrows')return;const hi=!!state.arr.hi,bands=[];let nb=0;
+  const n=state.arr.n,c=state.ext*.84/n,cnt=n*n*n,d=new THREE.Object3D(),up=new THREE.Vector3(0,1,0),dir=new THREE.Vector3(),col=new THREE.Color(),rgb=[0,0,0,0];
+  const sg=new THREE.CylinderGeometry(.035,.035,.64,6);sg.translate(0,-.18,0);const hg=new THREE.ConeGeometry(.12,.38,10);hg.translate(0,.31,0);
+  const A=new THREE.InstancedMesh(sg,new THREE.MeshLambertMaterial({color:0xffffff}),cnt),B=new THREE.InstancedMesh(hg,new THREE.MeshLambertMaterial({color:0xffffff}),cnt);let q=0;
+  for(let a=0;a<n;a++)for(let b=0;b<n;b++)for(let k=0;k<n;k++){
+    const x=((a+.5)/n-.5)*n*c,y=((b+.5)/n-.5)*n*c,z=((k+.5)/n-.5)*n*c,g=fieldAt(S,x,y,z),m=Math.hypot(g[0],g[1],g[2]);if(!m)continue;
+    const t=clamp((Math.log10(m/G0)+3)/4,0,1),w=m/G0,band=hi&&w>=.9&&w<=1.1;if(band)nb++;dir.set(g[0]/m,g[1]/m,g[2]/m);
+    d.position.set(x,y,z);d.quaternion.setFromUnitVectors(up,dir);d.scale.setScalar(c*.92*(band?1.15:state.arr.norm?.8:(.25+.75*t)));d.updateMatrix();
+    ramp(.32+.68*t,rgb,0);if(band)col.setRGB(.62,1,.75);else col.setRGB(rgb[0]/255,rgb[1]/255,rgb[2]/255).multiplyScalar(hi?.3:1);
+    A.setMatrixAt(q,d.matrix);B.setMatrixAt(q,d.matrix);A.setColorAt(q,col);B.setColorAt(q,col);bands.push(band?1:0);q++;
+  }
+  A.count=B.count=q;gArrows.add(A,B);gArrows.userData.bands=bands;
+  if(hi)$('aHiInfo').textContent=nb?nb+' of '+q+' arrows are at 1 g, shown in bright green. Raise arrows per side to find more.':'No arrow on the grid sits at 1 g. Raise arrows per side, or change the mapped volume.';
+}
+let lastDecks=null;
+function buildDecks(low){
+  clearGroup(gDecks);if(!low)lastDecks=null;const D=state.decks,info=$('dInfo');if(!D.on){info.textContent='';return;}
+  const p=state.probe,z=state.zone,r=deckBuild(S,D,p?[p.x,p.y,p.z]:[z.x,z.y,z.z],state.ext,low?20:52),o=r.out,cnt=o.length/8;
+  if(r.none){info.textContent='Nowhere in the mapped volume has gravity between '+D.gmin.toFixed(2)+' and '+D.gmax.toFixed(2)+' g. Change the emitter strengths, widen the livable range, or use the 1 g button in Deck volume.';return;}
+  if(cnt){
+    const M=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,transparent:true,opacity:D.op==null?.8:D.op,depthWrite:false}),cnt);
+    const d=new THREE.Object3D(),zA=new THREE.Vector3(0,0,1),nv=new THREE.Vector3(),col=new THREE.Color();
+    for(let i=0;i<cnt;i++){const k=i*8,g=o[k+6],sh=o[k+7]%2?.62:1;
+      d.position.set(o[k],o[k+1],o[k+2]);d.quaternion.setFromUnitVectors(zA,nv.set(o[k+3],o[k+4],o[k+5]));d.scale.setScalar(r.c*.94);d.updateMatrix();M.setMatrixAt(i,d.matrix);
+      col.set(g<.8?0x5fb6f0:g>1.2?0xe8c45c:0x7fd6a2).multiplyScalar(sh);M.setColorAt(i,col);}
+    M.renderOrder=2;gDecks.add(M);
+  }
+  if(low)return;
+  lastDecks=r;
+  info.textContent=r.levels+' deck level'+(r.levels>1?'s':'')+', about '+Math.round(r.area).toLocaleString()+' m² of level floor. Panels are '+r.c.toFixed(1)+' m across.'+(r.moved?' Gravity at the '+(p?'probe':'green box')+' is out of range, so the stack starts from the nearest livable spot.':'');
+}
+function buildProbe(){const p=state.probe;probeMark.visible=!!p;if(p){probeMark.position.set(p.x,p.y,p.z);probeMark.scale.setScalar(Math.max(.9,state.ext/160));}}
+
+// staged recompute: cheap parts now, heavy parts when input pauses
+function refresh(heavyNow){
+  S=buildSamples(state.em);buildEmitters();buildZone();buildProbe();buildSlice(!heavyNow);if(!heavyNow)buildDecks(true);readouts();render();
+  clearTimeout(idleT);const heavy=()=>{buildSlice(false);buildLines();buildArrows();buildShell();buildDecks();render();};
+  if(heavyNow)heavy();else idleT=setTimeout(heavy,180);
+}
+
+function pill(el,cls,txt){el.className='pill '+cls;el.textContent=txt;}
+const tag=e=>({point:'P',axis:'A',torus:'T'})[e.type]+e.id;
+function readouts(){
+  const p=state.probe;
+  if(p){const g=fieldAt(S,p.x,p.y,p.z),gx=g[0],gy=g[1],gz=g[2],m=Math.hypot(gx,gy,gz),d=DOWN[state.zone.down];
+    $('rPos').textContent=p.x.toFixed(0)+', '+p.y.toFixed(0)+', '+p.z.toFixed(0)+' m';$('rMag').textContent=fg(m/G0)+' g';
+    $('rDir').textContent=m?(Math.acos(clamp((gx*d[0]+gy*d[1]+gz*d[2])/m,-1,1))*180/Math.PI).toFixed(1)+'°':'–';
+    const t=tideAt(S,p.x,p.y,p.z);$('rTide').textContent=m?(100*t/(m/G0)).toFixed(1)+'% / 2 m':'–';
+  }else{$('rPos').textContent='tap slice';$('rMag').textContent=$('rDir').textContent=$('rTide').textContent='–';}
+  const z=zoneStats(S,state.zone);
+  $('zMean').textContent=fg(z.mean)+' g';pill($('zMeanP'),z.mean>=.8&&z.mean<=1.2?'ok':z.mean>=.3&&z.mean<=1.6?'warn':'bad',z.mean<.3?'too light':z.mean>1.6?'too heavy':z.mean<.8?'light':z.mean>1.2?'heavy':'Earth-like');
+  $('zVar').textContent=(z.vari*100).toFixed(z.vari<.1?1:0)+'%';pill($('zVarP'),z.vari<=.1?'ok':z.vari<=.3?'warn':'bad',z.vari<=.1?'even':z.vari<=.3?'noticeable':'uneven');
+  $('zTilt').textContent=z.tilt.toFixed(1)+'°';pill($('zTiltP'),z.tilt<=3?'ok':z.tilt<=10?'warn':'bad',z.tilt<=3?'level':z.tilt<=10?'sloping':'steep');
+  {let lo=[1e99,1e99,1e99],hi=[-1e99,-1e99,-1e99];for(const e of state.em)for(const q of elemPoints(e,2,24,3))for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],q[i]);hi[i]=Math.max(hi[i],q[i]);}
+  $('scInfo').textContent=state.em.length?'Emitters now span '+Math.round(hi[0]-lo[0])+' m along the hull, '+Math.round(hi[1]-lo[1])+' m high and '+Math.round(hi[2]-lo[2])+' m across. Resizing keeps the same gravity pattern; strengths change with the square of the factor.':'';}
+  {const v=driftOf(state.em),el=$('drift');el.hidden=!v;let t='';
+  if(v){const i=v.reduce((b,x,k)=>Math.abs(x)>Math.abs(v[b])?k:b,0);t='⚠ This ship would drift: switching gravity on shifts the hull toward '+[['the stern','the bow'],['the bottom','the top'],['one side (−z)','one side (+z)']][i][v[i]>0?1:0]+', and it cannot hold still in orbit. The mirrored presets avoid this.';}
+  if(el.textContent!==t)el.textContent=t;}
+  let pos=0,neg=0,en=0;for(const e of state.em){const m=effMass(e);m>=0?pos+=m:neg+=m;en+=Math.abs(e.m);}
+  const net=pos+neg,bal=Math.abs(net)<.02*(pos-neg+1);
+  $('totals').innerHTML='<div>Attracting <b>'+sci(pos,'kg')+'</b></div><div>Repelling <b>'+sci(neg,'kg')+'</b></div><div>Net <b>'+(bal?'≈ 0 kg':sci(net,'kg'))+'</b> · '+(bal?'far field fades as 1/r³ or faster':'far field fades as 1/r²')+'</div><div>Energy held <b>'+sci(en*C2,'J')+'</b></div>';
+}
+
+// ---------- panels ----------
+function chips(){$('chips').innerHTML=state.em.map(e=>'<button class="chip" data-id="'+e.id+'" aria-pressed="'+(selIds().includes(e.id))+'"><i style="background:'+(effMass(e)>=0?'var(--pos)':'var(--neg)')+'"></i>'+tag(e)+'</button>').join('');}
+const cur=()=>state.em.find(e=>e.id===state.sel);
+function rng(label,key,min,max,step,val,txt,pre){pre=pre||'ed';min=Math.min(min,val);max=Math.max(max,val);return '<div class="row"><div class="top"><label for="'+pre+'-'+key+'">'+label+'</label><output tabindex="0" title="Tap to type a value" id="'+pre+'o-'+key+'">'+txt+'</output></div><input type="range" id="'+pre+'-'+key+'" data-k="'+key+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+val+'"></div>';}
+function segs(key,opts,val){return '<div class="seg">'+opts.map(o=>'<button data-seg="'+key+'" data-v="'+o[0]+'" aria-pressed="'+(String(o[0])===String(val))+'">'+o[1]+'</button>').join('')+'</div>';}
+const UNIT={a:' m',L:' m',R:' m',pit:'°',yaw:'°',x:' m',y:' m',z:' m',w:' m',h:' m',d:' m'};
+function editor(){
+  const e=cur(),el=$('editor');if(!e){el.innerHTML='<p class="hint">Add an emitter, or tap one in the view.</p>';return;}
+  const lim=Math.max(100,Math.round(state.ext*.6));
+  let h=segs('type',[['point','Point'],['axis','Axis'],['torus','Torus']],e.type)
+   +segs('sign',[[1,'Positive energy'],[-1,'Negative energy']],Math.sign(e.m)||1)
+   +rng('Strength (mass-energy)','m',9,17,.01,Math.log10(Math.abs(e.m)),sci(Math.abs(e.m),'kg'))
+   +rng('Spread radius of the distortion','a',1,60,.5,e.a,e.a+' m');
+  if(e.type==='axis')h+=rng('Length','L',2,300,1,e.L,e.L+' m');
+  if(e.type==='torus')h+=rng('Ring radius','R',2,150,.5,e.R,e.R+' m');
+  if(e.type!=='point')h+=rng((e.type==='torus'?'Ring axis':'Rod')+' tilt up from the hull line','pit',-90,90,1,e.pit,e.pit+'°')+rng((e.type==='torus'?'Ring axis':'Rod')+' swing toward the beam','yaw',0,180,1,e.yaw,e.yaw+'°');
+  h+=rng('Along hull, x (aft − / bow +)','x',-lim,lim,.5,e.x,e.x+' m')+rng('Height, y','y',-lim,lim,.5,e.y,e.y+' m')+rng('Across beam, z','z',-lim,lim,.5,e.z,e.z+' m')
+   +'<div class="row"><div class="top"><label for="ed-w">Energy type</label><output class="ro">acts at ×'+(1+3*e.w).toFixed(0)+'</output></div><select id="ed-w" data-k="w"><option value="0">Matter-like, no pressure (×1)</option><option value="0.3333333333">Radiation-like (×2)</option><option value="-1">Vacuum or dark-energy-like (×−2)</option></select></div>'
+   +'<div class="adds"><button class="btn" id="dup">Duplicate</button><button class="btn" id="mir">Mirror copy, opposite sign</button><button class="btn" id="del">Remove</button></div>';
+  el.innerHTML=h;$('ed-w').value=String(e.w===0?0:e.w<0?-1:0.3333333333);
+}
+function zoneEd(){const z=state.zone,l=Math.max(100,Math.round(state.ext*.6));
+  $('zoneEd').innerHTML=rng('Centre along hull, x','x',-l,l,.5,z.x,z.x+' m','z')+rng('Centre height, y','y',-l,l,.5,z.y,z.y+' m','z')+rng('Centre across beam, z','z',-l,l,.5,z.z,z.z+' m','z')
+   +rng('Length (x)','w',2,200,1,z.w,z.w+' m','z')+rng('Height (y)','h',2,200,1,z.h,z.h+' m','z')+rng('Beam (z)','d',2,200,1,z.d,z.d+' m','z');}
+function balance(keep){ // keep: emitter whose side holds still; null: both sides meet in the middle
+  let P=0,N=0;for(const e of state.em){const m=effMass(e);m>=0?P+=m:N-=m;}
+  if(!(P>0&&N>0))return false;
+  let fp=Math.sqrt(N/P),fn=Math.sqrt(P/N);if(keep){if(effMass(keep)>=0){fp=1;fn=P/N;}else{fn=1;fp=N/P;}}
+  for(const e of state.em)e.m*=effMass(e)>=0?fp:fn;return true;
+}
+function custom(){state.preset='custom';$('preset').value='custom';$('presetNote').innerHTML='<b>Your own layout.</b> Pick a preset to start over.';}
+function changed(){if(state.autoBal){const ok=balance(cur());$('balMsg').textContent=ok?'Balanced automatically: the selected emitter\u2019s side holds still and the opposite side is rescaled.':'Nothing to balance against yet. Add an emitter of the opposite sign.';}custom();chips();refresh(false);save();}
+$('editor').addEventListener('input',ev=>{
+  const t=ev.target,key=t.dataset.k,e=cur();if(!key||!e)return;const v=parseFloat(t.value);if(isNaN(v))return;
+  if(key==='m'){e.m=(Math.sign(e.m)||1)*10**v;$('edo-m').textContent=sci(Math.abs(e.m),'kg');}
+  else{e[key]=v;const o=$('edo-'+key);if(o)o.textContent=v+UNIT[key];}
+  changed();if(key==='w')editor();
+});
+$('editor').addEventListener('click',ev=>{
+  const b=ev.target.closest('button'),e=cur();if(!b||!e)return;
+  if(b.dataset.seg){const v=b.dataset.v,s=b.dataset.seg;if(s==='type')e.type=v;else if(s==='sign')e.m=Math.abs(e.m)*(+v);changed();editor();return;}
+  if(b.id==='del'){state.em=state.em.filter(x=>x!==e);state.sel=state.em[0]?state.em[0].id:null;state.sels=state.sel!=null?[state.sel]:[];}
+  if(b.id==='dup'||b.id==='mir'){const n=Object.assign({},e,{id:state.nid++});if(b.id==='dup'){n.x+=10;n.y+=10;}else{n.x=-e.x;n.y=-e.y;n.z=-e.z;n.m=-e.m;if(!e.x&&!e.y&&!e.z)n.y=20;}state.em.push(n);state.sel=n.id;state.sels=[n.id];}
+  changed();editor();
+});
+$('zoneEd').addEventListener('input',ev=>{const t=ev.target,key=t.dataset.k;if(!key)return;const v=parseFloat(t.value);state.zone[key]=v;$('zo-'+key).textContent=v+' m';refresh(false);save();});
+$('chips').addEventListener('click',ev=>{const b=ev.target.closest('[data-id]');if(!b)return;if(ev.shiftKey)toggleSel(+b.dataset.id);else setSel([+b.dataset.id]);});
+document.querySelectorAll('[data-add]').forEach(b=>b.addEventListener('click',()=>{const t=state.cam.t,e=E(b.dataset.add,Math.round(t[0]),Math.round(t[1]),Math.round(t[2]),1e14);e.id=state.nid++;state.em.push(e);state.sel=e.id;state.sels=[e.id];changed();editor();}));
+$('zDown').addEventListener('click',ev=>{const b=ev.target.closest('[data-d]');if(!b)return;state.zone.down=b.dataset.d;segUI();buildZone();readouts();render();save();});
+$('sPlane').addEventListener('click',ev=>{const b=ev.target.closest('[data-p]');if(!b)return;state.slice.plane=b.dataset.p;state.slice.off=0;sliceUI();buildSlice(false);render();save();});
+$('sOff').addEventListener('input',ev=>{state.slice.off=+ev.target.value;$('sOffO').textContent=state.slice.off+' m';buildSlice(true);render();clearTimeout(idleT);idleT=setTimeout(()=>{buildSlice(false);render();},180);save();});
+$('sExt').addEventListener('input',ev=>{state.ext=+ev.target.value;sliceUI();refresh(false);save();});
+for(const id of['lySlice','lyShell','lySpread'])$(id).addEventListener('change',()=>refresh(true));
+let deckT=0;
+function fieldUI(){document.querySelectorAll('#fMode button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===state.field));$('arrCtl').style.display=state.field==='arrows'?'grid':'none';$('aN').value=state.arr.n;$('aNO').textContent=state.arr.n;$('aNorm').checked=state.arr.norm;$('aHi').checked=!!state.arr.hi;}
+function deckUI(){const D=state.decks;$('dOn').checked=$('lyDecks').checked=D.on;$('dMin').value=D.gmin;$('dMinO').textContent=D.gmin.toFixed(2)+' g';$('dMax').value=D.gmax;$('dMaxO').textContent=D.gmax.toFixed(2)+' g';setR('dH',D.H);$('dHO').textContent=D.H+' m';setR('dP',D.panel);if(D.op==null)D.op=.8;$('dOp').value=D.op;$('dOpO').textContent=Math.round(D.op*100)+'%';$('dPO').textContent=D.panel+' m';}
+$('fMode').addEventListener('click',ev=>{const b=ev.target.closest('[data-f]');if(!b)return;state.field=b.dataset.f;fieldUI();buildLines();buildArrows();render();save();});
+$('aN').addEventListener('input',ev=>{state.arr.n=+ev.target.value;fieldUI();buildArrows();render();save();});
+$('aHi').addEventListener('change',ev=>{state.arr.hi=ev.target.checked;buildArrows();render();save();});
+$('aNorm').addEventListener('change',ev=>{state.arr.norm=ev.target.checked;buildArrows();render();save();});
+function deckChange(){const D=state.decks;D.on=$('dOn').checked;D.gmin=+$('dMin').value;D.gmax=Math.max(+$('dMax').value,D.gmin+.05);D.H=+$('dH').value;D.panel=+$('dP').value;deckUI();buildDecks(true);render();clearTimeout(deckT);deckT=setTimeout(()=>{buildDecks();render();},160);save();}
+for(const id of['dOn','dMin','dMax','dH','dP'])$(id).addEventListener('input',deckChange);
+$('dOp').addEventListener('input',ev=>{const v=clamp(+ev.target.value,.05,1);state.decks.op=v;$('dOpO').textContent=Math.round(v*100)+'%';if(gDecks.children[0])gDecks.children[0].material.opacity=v;render();save();});
+$('dRe').addEventListener('click',()=>{S=buildSamples(state.em);buildDecks();render();});
+$('lyDecks').addEventListener('change',ev=>{$('dOn').checked=ev.target.checked;deckChange();});
+function segUI(){document.querySelectorAll('#zDown button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.d===state.zone.down));}
+function sliceUI(){document.querySelectorAll('#sPlane button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===state.slice.plane));
+  const h=Math.round(state.ext/2),o=$('sOff');o.min=-h;o.max=h;state.slice.off=clamp(state.slice.off,-h,h);o.value=state.slice.off;
+  $('sOffL').textContent=PLANES[state.slice.plane].lab;$('sOffO').textContent=state.slice.off+' m';setR('sExt',state.ext);$('sExtO').textContent=state.ext+' m';}
+$('bal').addEventListener('click',()=>{
+  const before=zoneStats(buildSamples(state.em),state.zone).mean;
+  if(!balance(null)){$('balMsg').textContent='Balancing needs at least one attracting and one repelling emitter. Add one of the missing sign first.';return;}
+  const after=zoneStats(buildSamples(state.em),state.zone).mean;let kept=false;
+  if(before>1e-6&&after>1e-9){for(const e of state.em)e.m*=before/after;kept=true;}
+  changed();editor();$('balMsg').textContent='Balanced to net zero.'+(kept?' All strengths were then rescaled together so the deck average stays at '+fg(before)+' g.':'');
+});
+$('balAuto').addEventListener('change',ev=>{state.autoBal=ev.target.checked;if(state.autoBal){changed();editor();}else $('balMsg').textContent='';save();});
+$('norm').addEventListener('click',()=>{normalise(state.em,state.zone);changed();editor();});
+$('preset').addEventListener('change',ev=>{if(ev.target.value==='custom')return;const s=loadPreset(ev.target.value);pushUndo();s.decks=state.decks;s.field=state.field;s.arr=state.arr;s.autoBal=state.autoBal;s.name=state.name;boot(s);save();});
+const setView=(az,el)=>{state.cam.az=az;state.cam.el=el;state.cam.t=[0,0,0];state.cam.r=state.ext*1.9;render();save();};
+$('vSide').onclick=()=>setView(0,0);$('vTop').onclick=()=>setView(0,1.5);$('vFront').onclick=()=>setView(Math.PI/2,0);$('v34').onclick=()=>setView(.62,.38);
+
+// ---------- pointer handling ----------
+// mouse: left selects (click, or drag a box), right orbits, middle or Shift+right pans. Touch: one finger orbits, two pan and zoom.
+const pts=new Map();let g0=null,eatMenu=false;
+const pos=ev=>{const r=cv.getBoundingClientRect();return [ev.clientX-r.left,ev.clientY-r.top,r.width,r.height];};
+function pan(dx,dy,hpx){const c=state.cam,m=camera.matrixWorld.elements,s=c.r*.82/hpx;for(let i=0;i<3;i++)c.t[i]+=(-dx*m[i]+dy*m[4+i])*s;}
+cv.addEventListener('pointerdown',ev=>{if(modalDown(ev))return;cv.setPointerCapture(ev.pointerId);const p=pos(ev);pts.set(ev.pointerId,p);
+  if(pts.size===1){const mouse=ev.pointerType==='mouse';g0={x:p[0],y:p[1],moved:false,btn:ev.button,box:mouse&&ev.button===0,add:ev.shiftKey,pan:ev.button===1||ev.shiftKey};}
+  else if(pts.size===2){const [a,b]=[...pts.values()];g0={pinch:true,moved:true,d:Math.hypot(a[0]-b[0],a[1]-b[1]),mx:(a[0]+b[0])/2,my:(a[1]+b[1])/2};}});
+cv.addEventListener('contextmenu',ev=>ev.preventDefault());
+cv.addEventListener('mousedown',ev=>{if(ev.button===1)ev.preventDefault();}); // no autoscroll on middle-drag
+// a right-drag may be released outside the view; don't open the browser menu there
+window.addEventListener('pointerdown',()=>{eatMenu=false;},true);
+window.addEventListener('contextmenu',ev=>{if(eatMenu)ev.preventDefault();eatMenu=false;});
+cv.addEventListener('pointermove',ev=>{
+  if(modal||boxSel)return;
+  if(!pts.has(ev.pointerId)||!g0)return;const p=pos(ev);pts.set(ev.pointerId,p);const c=state.cam;
+  if(g0.pinch){if(pts.size<2)return;const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1])||1,mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
+    c.r=clamp(c.r*g0.d/d,state.ext*.03,state.ext*40);pan(mx-g0.mx,my-g0.my,p[3]);g0.d=d;g0.mx=mx;g0.my=my;render();return;}
+  const dx=p[0]-g0.x,dy=p[1]-g0.y;if(!g0.moved&&Math.hypot(dx,dy)<6)return;
+  if(g0.box){boxMode=true;boxSel={x0:g0.x,y0:g0.y,x1:p[0],y1:p[1],add:g0.add};pts.delete(ev.pointerId);g0=null;drawBox();return;}
+  if(!g0.moved&&ev.pointerType==='mouse'){cv.style.cursor='grabbing';eatMenu=g0.btn===2;}
+  g0.moved=true;
+  if(g0.pan)pan(dx,dy,p[3]);else{c.az-=dx*.008;c.el=clamp(c.el+dy*.008,-1.5,1.5);}
+  g0.x=p[0];g0.y=p[1];render();
+});
+function tap(px,py,w,h,shift){
+  applyCam();const v=new THREE.Vector3();let best=null,bd=26;
+  for(const e of state.em)for(const q of elemPoints(e,1,28,3)){v.set(q[0],q[1],q[2]).project(camera);if(v.z>1)continue;const d=Math.hypot((v.x+1)/2*w-px,(1-v.y)/2*h-py);if(d<bd){bd=d;best=e;}}
+  if(best){if(shift)toggleSel(best.id);else setSel([best.id]);return;}
+  if(!slicePlane.visible)return;
+  const rc=new THREE.Raycaster();rc.setFromCamera(new THREE.Vector2(px/w*2-1,1-py/h*2),camera);const hit=rc.intersectObject(slicePlane)[0];
+  if(hit){state.probe={x:hit.point.x,y:hit.point.y,z:hit.point.z};buildProbe();readouts();buildDecks();render();save();}
+}
+function up(ev){if(modalUp(ev))return;if(!pts.has(ev.pointerId))return;const p=pts.get(ev.pointerId);pts.delete(ev.pointerId);
+  if(g0&&!g0.moved&&g0.btn===0)tap(p[0],p[1],p[2],p[3],ev.shiftKey);if(pts.size===0){g0=null;if(!boxMode&&!modal)cv.style.cursor='';save();}else if(pts.size===1){const q=[...pts.values()][0];g0={x:q[0],y:q[1],moved:true,pan:false};}}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',ev=>{ev.preventDefault();state.cam.r=clamp(state.cam.r*(ev.deltaY>0?1.1:.9),state.ext*.03,state.ext*40);render();},{passive:false});
+
+function size(){const r=cv.getBoundingClientRect();if(!r.width||!renderer)return;renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.setSize(r.width,r.height,false);camera.aspect=r.width/r.height;camera.updateProjectionMatrix();if(state)render();}
+
+
+// tap a displayed number to type an exact value
+const FIXED=new Set(['ed-pit','ed-yaw','ed-ang','aN','dMin','dMax','sOff']);
+function setR(id,v){const r=$(id);if(v>+r.max)r.max=v;if(v<+r.min)r.min=v;r.value=v;}
+function editNumber(out){
+  const row=out.closest('.row'),r=row&&row.querySelector('input[type=range]');if(!r||row.querySelector('.num'))return;
+  const isM=r.id==='ed-m',inp=document.createElement('input');inp.type='number';inp.step='any';inp.className='num';inp.setAttribute('aria-label','Exact value');
+  inp.value=isM?(10**+r.value).toExponential(2):+r.value;out.style.display='none';out.after(inp);inp.focus();inp.select();
+  let done=false;
+  const finish=ok=>{if(done)return;done=true;const v=parseFloat(inp.value);inp.remove();out.style.display='';if(!ok||isNaN(v))return;
+    let x=isM?Math.log10(clamp(Math.abs(v),1e4,1e26)):Math.min(v,1e5);const mn=+r.min,mx=+r.max;
+    if(FIXED.has(r.id))x=clamp(x,mn,mx);else{if(x<mn){if(mn<0||isM)r.min=x;else x=mn;}if(x>mx)r.max=x;}
+    if(isM)r.step='any';else{const dec=(String(v).split('.')[1]||'').length;if(dec&&10**-dec<+r.step)r.step=10**-dec;}
+    if(Math.abs(x-(+r.value))<1e-12&&!isM)return;
+    r.value=x;r.dispatchEvent(new Event('input',{bubbles:true}));};
+  inp.addEventListener('keydown',e=>{if(e.key==='Enter')finish(true);if(e.key==='Escape')finish(false);});
+  inp.addEventListener('blur',()=>finish(true));
+}
+document.addEventListener('click',ev=>{const o=ev.target.closest('.row output');if(o&&!o.classList.contains('ro'))editNumber(o);});
+document.addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches&&ev.target.matches('.row output:not(.ro)')){ev.preventDefault();editNumber(ev.target);}});
+document.querySelectorAll('.row output:not(.ro)').forEach(o=>{o.tabIndex=0;o.title='Tap to type a value';});
+function scaleLayout(k){
+  const r=v=>Math.round(v*k*10)/10;
+  for(const e of state.em){e.x=r(e.x);e.y=r(e.y);e.z=r(e.z);e.L=r(e.L);e.R=r(e.R);e.a=Math.max(.1,r(e.a));e.m*=k*k;}
+  const z=state.zone;for(const q of['x','y','z','w','h','d'])z[q]=r(z[q]);
+  state.ext=clamp(Math.round(state.ext*k/10)*10,20,1e5);state.slice.off=Math.round(state.slice.off*k);
+  if(state.probe)for(const q of['x','y','z'])state.probe[q]*=k;
+  state.cam.r*=k;state.cam.t=state.cam.t.map(v=>v*k);state.decks.H=Math.max(.5,Math.round(state.decks.H*k*2)/2);state.decks.panel=Math.max(.5,Math.round(state.decks.panel*k*2)/2);
+  custom();chips();editor();zoneEd();sliceUI();deckUI();refresh(true);save();
+}
+$('scGo').addEventListener('click',()=>{const k=parseFloat($('scK').value);if(!(k>=.05&&k<=200)){$('scInfo').textContent='Enter a factor between 0.05 and 200.';return;}scaleLayout(k);});
+
+// ---------- export ----------
+// ---------- selection ----------
+const selIds=()=>{const ok=id=>state.em.some(e=>e.id===id),a=(state.sels||[]).filter(ok);if(state.sel!=null&&ok(state.sel)&&!a.includes(state.sel))a.push(state.sel);return a;};
+function setSel(ids,active){state.sels=ids.slice();state.sel=active!=null?active:(ids.length?ids[ids.length-1]:null);chips();editor();buildEmitters();render();}
+function toggleSel(id){const a=selIds(),i=a.indexOf(id);if(i>=0){a.splice(i,1);setSel(a,a.length?a[a.length-1]:null);}else{a.push(id);setSel(a,id);}}
+
+// ---------- undo ----------
+const undoS=[],redoS=[];
+const snap=()=>JSON.stringify({em:state.em,zone:state.zone,sel:state.sel,sels:state.sels||[],nid:state.nid});
+function pushUndo(j){j=typeof j==='string'?j:snap();if(undoS[undoS.length-1]===j)return;undoS.push(j);if(undoS.length>60)undoS.shift();redoS.length=0;}
+function restoreSnap(j){const o=JSON.parse(j);state.em=o.em;state.zone=o.zone;state.sel=o.sel;state.sels=o.sels;state.nid=o.nid;changed();editor();zoneEd();segUI();}
+function doUndo(){if(!undoS.length){hud('Nothing to undo');return;}redoS.push(snap());restoreSnap(undoS.pop());hud('Undone');}
+function doRedo(){if(!redoS.length){hud('Nothing to redo');return;}undoS.push(snap());restoreSnap(redoS.pop());hud('Redone');}
+for(const id of['editor','zoneEd'])$(id).addEventListener('pointerdown',()=>pushUndo(),true);
+document.querySelectorAll('[data-add],#norm,#bal,#scGo').forEach(b=>b.addEventListener('click',()=>pushUndo(),true));
+
+// ---------- move, rotate, scale (G / R / S) ----------
+let modal=null,boxMode=false,boxSel=null,lastMouse=null,hudT=0;
+const AX={x:[1,0,0],y:[0,1,0],z:[0,0,1]},AXN={x:'X (hull)',y:'Y (up)',z:'Z (beam)'},AXC={x:0xef7f72,y:0x7fd6a2,z:0x5fb6f0};
+function hud(t,sticky){const h=$('hud');clearTimeout(hudT);h.textContent=t||'';h.hidden=!t;if(t&&!sticky)hudT=setTimeout(()=>{if(!modal&&!boxMode)h.hidden=true;},2800);}
+function toScreen(p){applyCam();const v=new THREE.Vector3(p[0],p[1],p[2]).project(camera),r=cv.getBoundingClientRect();return [(v.x+1)/2*r.width,(1-v.y)/2*r.height];}
+function axisLine(){
+  const o=scene.getObjectByName('axisLine');if(o){scene.remove(o);o.geometry.dispose();o.material.dispose();}
+  if(modal&&modal.axis){const a=AX[modal.axis],p=modal.piv,k=state.ext*4;
+    const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p[0]-a[0]*k,p[1]-a[1]*k,p[2]-a[2]*k),new THREE.Vector3(p[0]+a[0]*k,p[1]+a[1]*k,p[2]+a[2]*k)]),new THREE.LineBasicMaterial({color:AXC[modal.axis],depthTest:false}));
+    l.name='axisLine';l.renderOrder=9;scene.add(l);}
+  document.querySelectorAll('#axBtns [data-ax]').forEach(b=>b.setAttribute('aria-pressed',!!modal&&modal.axis===b.dataset.ax));render();
+}
+function modalHud(){
+  const m=modal;if(!m)return;
+  const lock=m.axis?(m.type==='r'?' about ':m.type==='g'?' along ':' ')+(m.type==='s'?'':AXN[m.axis]):(m.type==='g'?(m.num!==''?' along X (hull)':' in the view plane'):m.type==='r'?' about the view':'');
+  const v=m.type==='g'?m.val.toFixed(1)+' m':m.type==='r'?m.val.toFixed(1)+'\u00b0':'\u00d7'+m.val.toFixed(2);
+  hud(({g:'Move',r:'Rotate',s:'Scale'})[m.type]+lock+': '+v+(m.num!==''?'  [typed '+m.num+']':'')+(m.wait?'  \u00b7 drag on the view, release to confirm':'  \u00b7 X/Y/Z lock \u00b7 type a number \u00b7 click or Enter confirms \u00b7 Esc cancels'),true);
+}
+function startModal(type,viaBtn){
+  if(modal)cancelModal();boxMode=false;
+  const ids=selIds(),ems=state.em.filter(e=>ids.includes(e.id));
+  if(!ems.length){hud('Select an emitter first: click one, or press A for all');return;}
+  if(type==='s'&&!ems.some(e=>e.type!=='point')){hud('Scale changes a ring\u2019s radius or a rod\u2019s length. Select a torus or axis emitter.');return;}
+  const piv=[0,0,0];for(const e of ems){piv[0]+=e.x/ems.length;piv[1]+=e.y/ems.length;piv[2]+=e.z/ems.length;}
+  modal={type,axis:null,ems,orig:ems.map(e=>({x:e.x,y:e.y,z:e.z,pit:e.pit,yaw:e.yaw,L:e.L,R:e.R})),piv,num:'',before:snap(),wait:!!viaBtn||!lastMouse,m0:lastMouse?lastMouse.slice():null,val:type==='s'?1:0,drag:false,px:null,py:null};
+  $('axBtns').hidden=false;cv.style.cursor='move';axisLine();modalHud();
+}
+function endModal(){modal=null;$('axBtns').hidden=true;cv.style.cursor='';axisLine();hud('');editor();}
+function confirmModal(){const b=modal.before;endModal();pushUndo(b);changed();}
+function cancelModal(){modal.ems.forEach((e,i)=>Object.assign(e,modal.orig[i]));endModal();refresh(false);}
+function updateModal(px,py){
+  const m=modal;if(!m)return;
+  const P=toScreen(m.piv),r=cv.getBoundingClientRect(),typed=m.num!==''&&isFinite(+m.num)?+m.num:null,m0=m.m0||[px,py],r1=v=>Math.round(v*10)/10+0;
+  if(m.type==='g'){
+    let d=[0,0,0];const ax=m.axis||(typed!=null?'x':null);
+    if(ax){const a=AX[ax],Q=toScreen([m.piv[0]+a[0],m.piv[1]+a[1],m.piv[2]+a[2]]),sx=Q[0]-P[0],sy=Q[1]-P[1],l2=sx*sx+sy*sy,t=typed!=null?typed:l2>1e-8?((px-m0[0])*sx+(py-m0[1])*sy)/l2:0;d=[a[0]*t,a[1]*t,a[2]*t];m.val=t;}
+    else{const e=camera.matrixWorld.elements,s=2*camera.position.distanceTo(new THREE.Vector3(m.piv[0],m.piv[1],m.piv[2]))*Math.tan(camera.fov*Math.PI/360)/r.height,dx=(px-m0[0])*s,dy=(py-m0[1])*s;
+      d=[e[0]*dx-e[4]*dy,e[1]*dx-e[5]*dy,e[2]*dx-e[6]*dy];m.val=Math.hypot(d[0],d[1],d[2]);}
+    m.ems.forEach((e,i)=>{const o=m.orig[i];e.x=r1(o.x+d[0]);e.y=r1(o.y+d[1]);e.z=r1(o.z+d[2]);});
+  }else if(m.type==='r'){
+    const toCam=new THREE.Vector3().subVectors(camera.position,new THREE.Vector3(m.piv[0],m.piv[1],m.piv[2])).normalize();let ang,a;
+    if(typed!=null)ang=typed*Math.PI/180;else ang=-(Math.atan2(py-P[1],px-P[0])-Math.atan2(m0[1]-P[1],m0[0]-P[0]));
+    if(m.axis){a=new THREE.Vector3(AX[m.axis][0],AX[m.axis][1],AX[m.axis][2]);if(typed==null&&a.dot(toCam)<0)ang=-ang;}else a=toCam;
+    const q=new THREE.Quaternion().setFromAxisAngle(a,ang),v=new THREE.Vector3();m.val=ang*180/Math.PI;
+    m.ems.forEach((e,i)=>{const o=m.orig[i];v.set(o.x-m.piv[0],o.y-m.piv[1],o.z-m.piv[2]).applyQuaternion(q);e.x=r1(m.piv[0]+v.x);e.y=r1(m.piv[1]+v.y);e.z=r1(m.piv[2]+v.z);
+      if(e.type!=='point'){const d0=dirOf(o);v.set(d0[0],d0[1],d0[2]).applyQuaternion(q);let pit=Math.asin(clamp(v.y,-1,1))*180/Math.PI,yaw=Math.atan2(v.z,v.x)*180/Math.PI;
+        if(yaw<0){yaw+=180;pit=-pit;}if(yaw>=180){yaw-=180;pit=-pit;}e.pit=r1(pit);e.yaw=r1(yaw);}});
+  }else{
+    const f=typed!=null?Math.max(.01,Math.abs(typed)):Math.max(.01,Math.hypot(px-P[0],py-P[1])/Math.max(20,Math.hypot(m0[0]-P[0],m0[1]-P[1])));m.val=f;
+    m.ems.forEach((e,i)=>{const o=m.orig[i];if(e.type==='axis')e.L=Math.max(.5,r1(o.L*f));if(e.type==='torus')e.R=Math.max(.5,r1(o.R*f));});
+  }
+  m.px=px;m.py=py;custom();refresh(false);modalHud();
+}
+function kickModal(){
+  const m=modal;if(!m)return;axisLine();
+  if(m.wait&&!(m.num!==''&&isFinite(+m.num))){m.ems.forEach((e,i)=>Object.assign(e,m.orig[i]));m.val=m.type==='s'?1:0;refresh(false);modalHud();return;}
+  const p=m.px!=null?[m.px,m.py]:(lastMouse||toScreen(m.piv));updateModal(p[0],p[1]);
+}
+function drawBox(){const b=boxSel,d=$('boxsel');d.hidden=false;d.style.left=Math.min(b.x0,b.x1)+'px';d.style.top=Math.min(b.y0,b.y1)+'px';d.style.width=Math.abs(b.x1-b.x0)+'px';d.style.height=Math.abs(b.y1-b.y0)+'px';}
+function finishBox(){
+  const b=boxSel;boxSel=null;boxMode=false;$('boxsel').hidden=true;cv.style.cursor='';
+  const x0=Math.min(b.x0,b.x1),x1=Math.max(b.x0,b.x1),y0=Math.min(b.y0,b.y1),y1=Math.max(b.y0,b.y1),ids=b.add?selIds():[];
+  if(x1-x0>3||y1-y0>3)for(const e of state.em)if(!ids.includes(e.id)&&elemPoints(e,1,40,2).some(q=>{const s=toScreen(q);return s[0]>=x0&&s[0]<=x1&&s[1]>=y0&&s[1]<=y1;}))ids.push(e.id);
+  setSel(ids);hud(ids.length+' selected');
+}
+function modalDown(ev){
+  if(ev.pointerType==='mouse')cv.focus({preventScroll:true});
+  if(modal){ev.preventDefault();if(ev.button===2){cancelModal();return true;}if(ev.button===1)return true;
+    if(modal.wait){modal.wait=false;modal.drag=true;const p=pos(ev);modal.m0=[p[0],p[1]];cv.setPointerCapture(ev.pointerId);modalHud();return true;}
+    confirmModal();return true;}
+  if(boxMode&&ev.button===0){const p=pos(ev);boxSel={x0:p[0],y0:p[1],x1:p[0],y1:p[1],add:ev.shiftKey};cv.setPointerCapture(ev.pointerId);drawBox();return true;}
+  return false;
+}
+function modalUp(ev){if(modal&&modal.drag){confirmModal();return true;}if(boxSel){finishBox();return true;}return false;}
+window.addEventListener('pointermove',ev=>{const p=pos(ev);lastMouse=[p[0],p[1]];
+  if(modal&&!modal.wait)updateModal(p[0],p[1]);else if(boxSel){boxSel.x1=p[0];boxSel.y1=p[1];drawBox();}});
+function startBox(){if(modal)cancelModal();boxMode=true;cv.style.cursor='crosshair';hud('Box select: drag a rectangle over emitters (Shift adds) \u00b7 Esc cancels',true);}
+function delSel(){const ids=selIds();if(!ids.length)return;pushUndo();state.em=state.em.filter(e=>!ids.includes(e.id));state.sels=[];state.sel=null;changed();editor();hud('Removed '+ids.length+' emitter'+(ids.length>1?'s':'')+' \u00b7 Ctrl+Z brings them back');}
+function dupSel(){const ids=selIds();if(!ids.length)return;pushUndo();const n=state.em.filter(e=>ids.includes(e.id)).map(e=>Object.assign({},e,{id:state.nid++}));for(const e of n)state.em.push(e);state.sels=n.map(e=>e.id);state.sel=state.sels[state.sels.length-1];chips();editor();startModal('g');}
+$('tools').addEventListener('click',ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  if(b.dataset.t){if(b.dataset.t==='b')startBox();else startModal(b.dataset.t,true);}
+  else if(b.dataset.ax&&modal){modal.axis=modal.axis===b.dataset.ax?null:b.dataset.ax;kickModal();}
+  else if(b.dataset.ok&&modal){if(b.dataset.ok==='1')confirmModal();else cancelModal();}
+});
+window.addEventListener('keydown',ev=>{
+  const t=ev.target;if(t&&t.matches&&t.matches('input:not([type=range]):not([type=checkbox]),textarea,select'))return;
+  const k=ev.key.length===1?ev.key.toLowerCase():ev.key;
+  if(modal){
+    if(k==='Escape')cancelModal();else if(k==='Enter')confirmModal();
+    else if(k==='x'||k==='y'||k==='z'){modal.axis=modal.axis===k?null:k;kickModal();}
+    else if(/^[0-9.\-]$/.test(k)){modal.num+=k;kickModal();}
+    else if(k==='Backspace'){modal.num=modal.num.slice(0,-1);kickModal();}
+    else return;
+    ev.preventDefault();return;
+  }
+  if(boxMode&&k==='Escape'){boxMode=false;boxSel=null;$('boxsel').hidden=true;cv.style.cursor='';hud('');return;}
+  if(ev.ctrlKey||ev.metaKey){if(k==='z'){if(ev.shiftKey)doRedo();else doUndo();ev.preventDefault();}else if(k==='y'){doRedo();ev.preventDefault();}return;}
+  if(ev.altKey){if(k==='a'){setSel([],null);ev.preventDefault();}return;}
+  if(k==='g')startModal('g');else if(k==='r')startModal('r');else if(k==='s')startModal('s');else if(k==='b')startBox();
+  else if(k==='a')setSel(state.em.map(e=>e.id));else if(k==='d'&&ev.shiftKey)dupSel();else if(k==='x'||k==='Delete')delSel();else return;
+  ev.preventDefault();
+});
+
+// ---------- saving files ----------
+let DL=null;if(window.claude&&window.claude.use)window.claude.use('downloads').then(d=>{DL=d;}).catch(()=>{});
+let NLok=false;if(window.Neutralino){try{window.Neutralino.init();NLok=true;}catch(e){}}
+async function saveFile(name,blob,msg,what){
+  what=what?': '+what:'.';
+  if(NLok){try{const path=await window.Neutralino.os.showSaveDialog('Save '+name,{defaultPath:name});if(!path){msg('Save cancelled.');return;}
+      await window.Neutralino.filesystem.writeBinaryFile(path,await blob.arrayBuffer());msg('Saved to '+path+what);}
+    catch(e){msg('The file could not be saved: '+((e&&(e.message||e.code))||'unknown error')+'. Trying a normal download instead.');
+      try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();}catch(e2){}}
+    return;}
+  if(DL){try{await DL.save({filename:name,data:blob});msg('Saved '+name+what);}
+    catch(e){const c=e&&e.code;msg(c==='declined'?'Download cancelled.':c==='host_unavailable'?'This app cannot save files. Open the page in a web browser on a computer to download.':c==='rate_limited'?'A download prompt is already open. Answer it, then try again.':'The download could not be saved here. Open the page in a web browser and try again.');}
+    return;}
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),20000);
+    msg(window.claude?'Download requested'+what+' If nothing arrives, this view cannot save files; use the standalone copy of this tool.':'Downloading '+name+what);}
+  catch(e){msg('This browser blocked the download.');}
+}
+const fileStem=()=>(($('pName').value||'').trim().replace(/[^A-Za-z0-9 _.-]+/g,'').replace(/\s+/g,'-').slice(0,40))||'gravity-layout';
+
+// ---------- patterns: save, open, share ----------
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const numIn=(v,d,lo,hi)=>{v=typeof v==='number'||typeof v==='string'?+v:NaN;return isFinite(v)?clamp(v,lo,hi):d;};
+const TYPES=['point','axis','torus'],WS=[0,0.3333333333,-1],DOWNS=['down','up','left','right'],FIELDS=['lines','arrows','off'];
+function cleanEm(o,i){
+  o=o&&typeof o==='object'?o:{};let m=numIn(o.m,1e14,-1e26,1e26);if(Math.abs(m)<1e4)m=(m<0?-1:1)*1e4;const w=numIn(o.w,0,-1,1);
+  return {id:i+1,type:TYPES.includes(o.type)?o.type:'point',x:numIn(o.x,0,-1e5,1e5),y:numIn(o.y,0,-1e5,1e5),z:numIn(o.z,0,-1e5,1e5),m,a:numIn(o.a,6,.1,1e5),L:numIn(o.L,60,.5,1e5),
+    pit:numIn(o.pit,0,-90,90),yaw:numIn(o.yaw,0,-360,360),R:numIn(o.R,30,.5,1e5),w:w<-.5?-1:w>.2?0.3333333333:0};
+}
+function toPattern(){
+  return {app:'gravity-emitter-bench',version:1,name:($('pName').value||'').trim().slice(0,60),
+    units:'metres; x runs aft to bow, y is up, z is across the beam; m is mass-energy in kg (negative repels); a is spread radius; pit and yaw are degrees; w is pressure over energy density',
+    emitters:state.em.map(e=>({type:e.type,x:e.x,y:e.y,z:e.z,m:e.m,a:e.a,L:e.L,pit:e.pit,yaw:e.yaw,R:e.R,w:e.w})),
+    zone:state.zone,ext:state.ext,decks:state.decks,slice:state.slice,field:state.field,arr:state.arr,autoBal:!!state.autoBal};
+}
+function fromPattern(p){
+  if(!p||typeof p!=='object'||!Array.isArray(p.emitters)||!p.emitters.length)throw new Error('This is not a gravity bench pattern: it has no emitters.');
+  const em=p.emitters.slice(0,200).map(cleanEm),z=p.zone&&typeof p.zone==='object'?p.zone:{},D=p.decks&&typeof p.decks==='object'?p.decks:{},A=p.arr&&typeof p.arr==='object'?p.arr:{},sl=p.slice&&typeof p.slice==='object'?p.slice:{},ext=numIn(p.ext,190,20,1e5);
+  const gmin=numIn(D.gmin,.7,.01,5);
+  return {em,zone:{x:numIn(z.x,0,-1e5,1e5),y:numIn(z.y,0,-1e5,1e5),z:numIn(z.z,0,-1e5,1e5),w:numIn(z.w,24,.5,1e5),h:numIn(z.h,24,.5,1e5),d:numIn(z.d,24,.5,1e5),down:DOWNS.includes(z.down)?z.down:'down'},
+    ext,slice:{plane:own(PLANES,sl.plane)?sl.plane:'side',off:numIn(sl.off,0,-1e5,1e5)},
+    decks:{on:D.on!==false,gmin,gmax:Math.max(gmin+.05,numIn(D.gmax,1.2,.05,10)),H:numIn(D.H,4,.5,1e4),panel:numIn(D.panel,4,.5,1e4),op:numIn(D.op,.8,.05,1)},
+    field:FIELDS.includes(p.field)?p.field:'lines',arr:{n:Math.round(numIn(A.n,8,4,16)),norm:!!A.norm,hi:!!A.hi},autoBal:!!p.autoBal,
+    cam:{az:.62,el:.38,r:ext*1.9,t:[0,0,0]},preset:'custom',sel:em[0].id,sels:[em[0].id],probe:null,nid:em.length+1,name:typeof p.name==='string'?p.name.slice(0,60):''};
+}
+const b64e=s=>{const b=new TextEncoder().encode(s);let t='';for(let i=0;i<b.length;i++)t+=String.fromCharCode(b[i]);return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
+const b64d=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');const t=atob(s),b=new Uint8Array(t.length);for(let i=0;i<t.length;i++)b[i]=t.charCodeAt(i);return new TextDecoder().decode(b);};
+function shareCode(){
+  const r=v=>+(+v).toFixed(2),z=state.zone,D=state.decks;
+  return 'GEB1:'+b64e(JSON.stringify({n:($('pName').value||'').trim().slice(0,60),e:state.em.map(e=>[TYPES.indexOf(e.type),r(e.x),r(e.y),r(e.z),+e.m.toPrecision(6),r(e.a),r(e.L),r(e.pit),r(e.yaw),r(e.R),WS.indexOf(e.w)<0?0:WS.indexOf(e.w)]),
+    z:[r(z.x),r(z.y),r(z.z),r(z.w),r(z.h),r(z.d),DOWNS.indexOf(z.down)],x:state.ext,d:[D.on?1:0,D.gmin,D.gmax,D.H,D.panel]}));
+}
+function fromShare(code){
+  code=String(code);let o=null;
+  for(const c of[code,code.replace(/\s+/g,'')]){const m=/GEB1:([A-Za-z0-9_-]+)/.exec(c);if(!m)continue;try{o=JSON.parse(b64d(m[1]));break;}catch(e){o=null;}}
+  if(!/GEB1:/.test(code))throw new Error('That is not a share code. A share code starts with GEB1:');
+  if(!o||!Array.isArray(o.e))throw new Error('The share code is damaged or incomplete. Copy it again in full.');
+  const z=Array.isArray(o.z)?o.z:[],d=Array.isArray(o.d)?o.d:[];
+  return fromPattern({name:o.n,emitters:o.e.map(a=>Array.isArray(a)?{type:TYPES[a[0]],x:a[1],y:a[2],z:a[3],m:a[4],a:a[5],L:a[6],pit:a[7],yaw:a[8],R:a[9],w:WS[a[10]]}:{}),
+    zone:{x:z[0],y:z[1],z:z[2],w:z[3],h:z[4],d:z[5],down:DOWNS[z[6]]},ext:o.x,decks:{on:d[0]!==0,gmin:d[1],gmax:d[2],H:d[3],panel:d[4]},field:state.field,arr:state.arr});
+}
+function loadPattern(s,how){pushUndo();boot(s);save();$('pMsg').textContent='Loaded '+(s.name?'\u201c'+s.name+'\u201d':'the pattern')+' from '+how+': '+s.em.length+' emitter'+(s.em.length>1?'s':'')+'.';}
+$('pName').addEventListener('input',ev=>{state.name=ev.target.value.slice(0,60);save();});
+$('pSave').addEventListener('click',()=>saveFile(fileStem()+'.json',new Blob([JSON.stringify(toPattern(),null,1)],{type:'application/json'}),t=>{$('pMsg').textContent=t;},state.em.length+' emitters and all settings'));
+$('pOpen').addEventListener('click',()=>$('pFile').click());
+$('pFile').addEventListener('change',ev=>{const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  if(f.size>2e6){$('pMsg').textContent='That file is too large to be a pattern.';return;}
+  const rd=new FileReader();rd.onerror=()=>{$('pMsg').textContent='The file could not be read.';};
+  rd.onload=()=>{try{let p;try{p=JSON.parse(rd.result);}catch(e){throw new Error('The file is not valid JSON, so it is not a pattern file.');}loadPattern(fromPattern(p),'file');}catch(e){$('pMsg').textContent=e.message;}};rd.readAsText(f);});
+$('pCopy').addEventListener('click',()=>{const c=shareCode(),box=$('pBox');
+  const show=()=>{box.hidden=false;$('pCode').value=c;$('pCode').focus();$('pCode').select();$('pMsg').textContent='Copying is blocked here. The code is in the box: select it and copy it by hand.';};
+  try{navigator.clipboard.writeText(c).then(()=>{$('pMsg').textContent='Share code copied ('+c.length+' characters). Paste it anywhere; friends load it with Paste share code.';},show);}catch(e){show();}});
+$('pPaste').addEventListener('click',()=>{const box=$('pBox');box.hidden=!box.hidden;if(!box.hidden){$('pCode').value='';$('pCode').focus();}});
+$('pLoad').addEventListener('click',()=>{try{loadPattern(fromShare($('pCode').value),'share code');$('pBox').hidden=true;}catch(e){$('pMsg').textContent=e.message;}});
+
+// ---------- export: OBJ for Blender ----------
+function deckColor(g){const D=state.decks,t=clamp((g-D.gmin)/Math.max(1e-6,D.gmax-D.gmin),0,1),A=[.37,.71,.94],B=[.5,.84,.64],C=[.91,.77,.36],u=t<.5?t*2:(t-.5)*2,p=t<.5?A:B,q=t<.5?B:C;return [p[0]+(q[0]-p[0])*u,p[1]+(q[1]-p[1])*u,p[2]+(q[2]-p[2])*u];}
+const SEG={a:[0,.88,.5,1],b:[.38,.5,.5,1],c:[.38,0,.5,.5],d:[0,0,.5,.12],e:[0,0,.12,.5],f:[0,.5,.12,1],g:[0,.44,.5,.56]};
+const DIG={0:'abcdef',1:'bc',2:'abged',3:'abgcd',4:'fgbc',5:'afgcd',6:'afgedc',7:'abc',8:'abcdefg',9:'abcdfg'};
+function buildOBJ(){
+  const o=['# Gravity emitter bench 3D. Units: metres. Y is up, X runs aft to bow.','mtllib gravity-layout.mtl'],f=n=>+n.toFixed(3),c3=n=>+n.toFixed(3);let nv=0;
+  const V=(x,y,z,col)=>{col=col||[.6,.6,.6];o.push('v '+f(x)+' '+f(y)+' '+f(z)+' '+c3(col[0])+' '+c3(col[1])+' '+c3(col[2]));return ++nv;};
+  const geom=(geo,m4,col)=>{const p=geo.attributes.position,ix=geo.index,v=new THREE.Vector3(),b=nv;
+    for(let i=0;i<p.count;i++){v.fromBufferAttribute(p,i).applyMatrix4(m4);V(v.x,v.y,v.z,col);}
+    for(let i=0;i<ix.count;i+=3)o.push('f '+(b+ix.getX(i)+1)+' '+(b+ix.getX(i+1)+1)+' '+(b+ix.getX(i+2)+1));};
+  const tube=Math.max(1,state.ext/130),m4=new THREE.Matrix4(),q=new THREE.Quaternion(),one=new THREE.Vector3(1,1,1),CP=[.94,.65,.35],CN=[.37,.71,.94];
+  for(const e of state.em){const pos=effMass(e)>=0,dd=dirOf(e),d=new THREE.Vector3(dd[0],dd[1],dd[2]);let g;
+    if(e.type==='point'){g=new THREE.SphereGeometry(tube*1.8,20,14);q.identity();}
+    else if(e.type==='axis'){g=new THREE.CylinderGeometry(tube,tube,e.L,14);q.setFromUnitVectors(new THREE.Vector3(0,1,0),d);}
+    else{g=new THREE.TorusGeometry(e.R,tube,10,72);q.setFromUnitVectors(new THREE.Vector3(0,0,1),d);}
+    o.push('o Emitter_'+tag(e)+(pos?'_positive':'_negative'),'usemtl emitter_'+(pos?'positive':'negative'));geom(g,m4.compose(new THREE.Vector3(e.x,e.y,e.z),q,one),pos?CP:CN);g.dispose();}
+  {const z=state.zone,c=[];o.push('o Deck_volume_box');for(let i=0;i<8;i++)c.push(V(z.x+(i&1?.5:-.5)*z.w,z.y+(i&2?.5:-.5)*z.h,z.z+(i&4?.5:-.5)*z.d,[.62,.94,.75]));
+   for(const ab of[[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]])o.push('l '+c[ab[0]]+' '+c[ab[1]]);}
+  let decks=0;const report=[];
+  if(state.decks.on&&lastDecks&&lastDecks.out.length){const d=lastDecks.out,cs=lastDecks.c,h=cs*.47,n=d.length/8,by={};
+    for(let i=0;i<n;i++)(by[d[i*8+7]]=by[d[i*8+7]]||[]).push(i);
+    for(const lv of Object.keys(by).map(Number).sort((a,b)=>a-b)){
+      const idx=by[lv];let lo=1e9,hi=0,sum=0;for(const i of idx){const g=d[i*8+6];lo=Math.min(lo,g);hi=Math.max(hi,g);sum+=g;}
+      const nm='Deck_'+String(lv+1).padStart(2,'0');decks++;report.push(nm+': '+lo.toFixed(2)+' to '+hi.toFixed(2)+' g, average '+(sum/idx.length).toFixed(2)+' g, about '+Math.round(idx.length*cs*cs/3).toLocaleString()+' m2');
+      o.push('o '+nm+'_'+lo.toFixed(2)+'-'+hi.toFixed(2)+'g');let cur='';
+      for(const i of idx.slice().sort((a,b)=>d[a*8+6]-d[b*8+6])){const k=i*8,g=d[k+6],mt=g<.8?'deck_light':g>1.2?'deck_heavy':'deck_earthlike';if(mt!==cur){o.push('usemtl '+mt);cur=mt;}
+        const bs=basis([d[k+3],d[k+4],d[k+5]]),u=bs[0],w=bs[1],col=deckColor(g),P=(a,b)=>V(d[k]+h*(a*u[0]+b*w[0]),d[k+1]+h*(a*u[1]+b*w[1]),d[k+2]+h*(a*u[2]+b*w[2]),col);
+        const a=P(-1,-1),b=P(1,-1),c=P(1,1),e=P(-1,1);o.push('f '+a+' '+b+' '+c+' '+e);}
+      // gravity value written on the deck: flat seven-segment numerals, readable from above the floor
+      o.push('o '+nm+'_labels','usemtl deck_label');const nl=Math.min(4,idx.length),H=cs*.42;
+      for(let j=0;j<nl;j++){const k=idx[Math.floor((j+.5)*idx.length/nl)]*8,txt=d[k+6].toFixed(2),nn=[d[k+3],d[k+4],d[k+5]],bs=basis(nn),u=bs[0],w=bs[1];
+        let W=0;for(const ch of txt)W+=ch==='.'?.3:.68;W-=.18;let x=-W/2;
+        for(const ch of txt){const rects=ch==='.'?[[0,0,.12,.12]]:(DIG[ch]||'').split('').map(s=>SEG[s]);
+          for(const r of rects){const P=(a,b)=>V(d[k]+nn[0]*cs*.04+H*((x+a)*u[0]+(b-.5)*w[0]),d[k+1]+nn[1]*cs*.04+H*((x+a)*u[1]+(b-.5)*w[1]),d[k+2]+nn[2]*cs*.04+H*((x+a)*u[2]+(b-.5)*w[2]),[1,1,1]);
+            const a=P(r[0],r[1]),b=P(r[2],r[1]),c=P(r[2],r[3]),e=P(r[0],r[3]);o.push('f '+a+' '+b+' '+c+' '+e);}
+          x+=ch==='.'?.3:.68;}}
+    }}
+  const L=gLines.children[0];let lines=0;
+  if(L){const p=L.geometry.attributes.position;o.push('o Field_lines');for(let i=0;i<p.count;i+=2){const a=V(p.getX(i),p.getY(i),p.getZ(i)),b=V(p.getX(i+1),p.getY(i+1),p.getZ(i+1));o.push('l '+a+' '+b);lines++;}}
+  let arrows=0;
+  if(gArrows.children.length){const A=gArrows.children[0],B=gArrows.children[1],bands=gArrows.userData.bands||[];
+    for(const pass of[0,1]){if(pass&&!bands.some(x=>x))break;o.push('o '+(pass?'Arrows_1g':'Arrows'),'usemtl '+(pass?'arrow_1g':'arrow'));
+      for(let i=0;i<A.count;i++){if((bands[i]||0)!==pass)continue;A.getMatrixAt(i,m4);geom(A.geometry,m4,pass?[.62,1,.75]:[.55,.62,.72]);geom(B.geometry,m4,pass?[.62,1,.75]:[.55,.62,.72]);arrows++;}}}
+  const mtl=[['emitter_positive',.94,.65,.35,1],['emitter_negative',.37,.71,.94,1],['deck_light',.37,.71,.94,.8],['deck_earthlike',.5,.84,.64,.8],['deck_heavy',.91,.77,.36,.8],['deck_label',1,1,1,1],['arrow',.55,.62,.72,1],['arrow_1g',.62,1,.75,1]]
+    .map(m=>'newmtl '+m[0]+'\nKd '+m[1]+' '+m[2]+' '+m[3]+'\nd '+m[4]+'\n').join('\n');
+  const readme='Gravity emitter bench 3D export\n\nImport gravity-layout.obj into Blender with File > Import > Wavefront (.obj). Units are metres.\nEach deck level is its own object; its name ends with the range of gravity across it, and white numerals on the deck give the local value in g.\nDeck vertices also carry a colour that runs from blue (lightest livable) through green to amber (heaviest).\n\nDeck levels\n'+(report.join('\n')||'(auto decks were off)')+'\n';
+  return {obj:o.join('\n')+'\n',mtl,readme,decks,lines,arrows};
+}
+function zipStore(files){ // plain uncompressed zip
+  const T=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[n]=c;}
+  const crc=b=>{let c=-1;for(let i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return(c^-1)>>>0;},enc=new TextEncoder(),parts=[],cd=[];let off=0;
+  const hdr=(sig,extra,name,c,len,tail)=>{const b=new Uint8Array(extra+name.length+(tail?tail.length:0)),v=new DataView(b.buffer);v.setUint32(0,sig,true);return [b,v];};
+  for(const[name,text]of files){const nm=enc.encode(name),data=enc.encode(text),c=crc(data);
+    const l=new Uint8Array(30+nm.length),lv=new DataView(l.buffer);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x800,true);lv.setUint32(14,c,true);lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,nm.length,true);l.set(nm,30);
+    const d=new Uint8Array(46+nm.length),dv=new DataView(d.buffer);dv.setUint32(0,0x02014b50,true);dv.setUint16(4,20,true);dv.setUint16(6,20,true);dv.setUint16(8,0x800,true);dv.setUint32(16,c,true);dv.setUint32(20,data.length,true);dv.setUint32(24,data.length,true);dv.setUint16(28,nm.length,true);dv.setUint32(42,off,true);d.set(nm,46);
+    parts.push(l,data);cd.push(d);off+=l.length+data.length;}
+  const cdLen=cd.reduce((a,b)=>a+b.length,0),e=new Uint8Array(22),ev=new DataView(e.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,cdLen,true);ev.setUint32(16,off,true);
+  return new Blob([...parts,...cd,e],{type:'application/zip'});
+}
+$('exp').addEventListener('click',()=>{
+  if(state.decks.on&&!lastDecks){S=buildSamples(state.em);buildDecks();render();}
+  const r=buildOBJ(),blob=zipStore([['gravity-layout.obj',r.obj],['gravity-layout.mtl',r.mtl],['README.txt',r.readme]]);
+  saveFile(fileStem()+'-model.zip',blob,t=>{$('expMsg').textContent=t;},state.em.length+' emitters, '+r.decks+' labelled deck levels'+(r.lines?', field lines':'')+(r.arrows?', '+r.arrows+' arrows':'')+' ('+(blob.size/1048576).toFixed(1)+' MB)');
+});
+
+// ---------- export: Godot 4 gravity volumes ----------
+function buildGodot(n){
+  const f=v=>String(+(+v).toFixed(4)),ext=state.ext,c=ext/n,S5=buildSamples(state.em);
+  const src=['extends Node3D',
+    '## Gravity field exported from Gravity emitter bench 3D. Units: metres and m/s^2.',
+    '## The Area3D boxes under Volumes override gravity for physics bodies inside them.',
+    '## For the exact field at any point, call gravity_at(global_position).',
+    '',
+    '## x, y, z, softening squared and G*M for every emitter element.',
+    '@export var samples: PackedFloat64Array = PackedFloat64Array()',
+    '## Multiplies the exact field. The Area3D boxes are not affected.',
+    '@export var strength_scale: float = 1.0',
+    '',
+    'func gravity_at(global_pos: Vector3) -> Vector3:',
+    '\tvar p: Vector3 = to_local(global_pos)',
+    '\tvar g: Vector3 = Vector3.ZERO',
+    '\tvar n: int = samples.size()',
+    '\tvar i: int = 0',
+    '\twhile i + 4 < n:',
+    '\t\tvar d: Vector3 = Vector3(p.x - samples[i], p.y - samples[i + 1], p.z - samples[i + 2])',
+    '\t\tvar r2: float = d.length_squared() + samples[i + 3]',
+    '\t\tg -= d * (samples[i + 4] / (r2 * sqrt(r2)))',
+    '\t\ti += 5',
+    '\treturn global_transform.basis * g * strength_scale',
+    '',
+    'func gravity_in_g(global_pos: Vector3) -> float:',
+    '\treturn gravity_at(global_pos).length() / 9.80665',
+    ''].join('\n');
+  let t='[gd_scene load_steps=3 format=3]\n\n[sub_resource type="GDScript" id="GDScript_field"]\nscript/source = "'+src+'"\n\n[sub_resource type="BoxShape3D" id="BoxShape3D_cell"]\nsize = Vector3('+f(c)+', '+f(c)+', '+f(c)+')\n\n'
+    +'[node name="GravityField" type="Node3D"]\nscript = SubResource("GDScript_field")\nsamples = PackedFloat64Array('+Array.from(S5,v=>String(+v.toPrecision(9))).join(', ')+')\n\n[node name="Volumes" type="Node3D" parent="."]\n';
+  let cnt=0;
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++)for(let k=0;k<n;k++){
+    const x=(i+.5)*c-ext/2,y=(j+.5)*c-ext/2,z=(k+.5)*c-ext/2,g=fieldAt(S5,x,y,z),gx=g[0],gy=g[1],gz=g[2],m=Math.hypot(gx,gy,gz);if(m<.01*G0)continue;
+    const nm='V_'+i+'_'+j+'_'+k;cnt++;
+    t+='\n[node name="'+nm+'" type="Area3D" parent="Volumes"]\ntransform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, '+f(x)+', '+f(y)+', '+f(z)+')\ngravity_space_override = 3\ngravity_direction = Vector3('+f(gx/m)+', '+f(gy/m)+', '+f(gz/m)+')\ngravity = '+f(m)+'\n'
+      +'\n[node name="Shape" type="CollisionShape3D" parent="Volumes/'+nm+'"]\nshape = SubResource("BoxShape3D_cell")\n';
+  }
+  const readme='Gravity emitter bench 3D: Godot 4 export\n\n1. Copy gravity_field.tscn anywhere into your Godot project and instance it in a scene.\n2. Units are metres. Y is up and X runs aft to bow, the same as in the bench.\n\nWhat is inside\n- Volumes: '+cnt+' Area3D boxes, each '+c.toFixed(1)+' m across, covering the mapped volume of '+ext+' m. Each replaces gravity inside it with the field sampled at its centre (direction and strength in m/s^2). RigidBody3D uses them automatically; a CharacterBody3D can read them with get_gravity(). Boxes weaker than 0.01 g are left out.\n- The root node script: gravity_at(global_position) returns the exact field vector anywhere, and gravity_in_g(global_position) its strength in g. Use these for smooth gravity, for example in _integrate_forces.\n\nThe boxes are a stepped approximation. Raise the boxes-per-side setting before exporting for a finer grid, or use gravity_at for exact values.\n';
+  return {tscn:t,readme,cnt,cell:c};
+}
+$('gN').addEventListener('input',ev=>{$('gNO').textContent=ev.target.value;});
+$('gExp').addEventListener('click',()=>{
+  const n=clamp(Math.round(+$('gN').value)||8,2,24),r=buildGodot(n),blob=zipStore([['gravity_field.tscn',r.tscn],['README.txt',r.readme]]);
+  saveFile(fileStem()+'-godot.zip',blob,t=>{$('gMsg').textContent=t;},r.cnt+' gravity boxes of '+r.cell.toFixed(1)+' m, plus the exact-field script ('+(blob.size/1048576).toFixed(2)+' MB)');
+});
+let saveT=0;
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('gravbench3d.v1',JSON.stringify(state));}catch(e){}},300);}
+function boot(s){
+  state=s;state.sels=Array.isArray(state.sels)?state.sels:(state.sel!=null?[state.sel]:[]);$('pName').value=typeof state.name==='string'?state.name:'';state.field=state.field||'lines';state.arr=state.arr||{n:8,norm:false};state.decks=state.decks||{on:true,gmin:.7,gmax:1.2,H:4,panel:4};$('preset').value=state.preset;
+  $('presetNote').innerHTML=PRESETS[state.preset]?PRESETS[state.preset].note:'<b>Your own layout.</b> Pick a preset to start over.';
+  $('balAuto').checked=!!state.autoBal;$('balMsg').textContent='';chips();editor();zoneEd();segUI();sliceUI();fieldUI();deckUI();size();refresh(true);
+}
+function start(d){
+  if(!window.THREE){document.querySelector('.stage').innerHTML='<p class="hint" style="padding:20px">The 3D library did not load. Check the connection and reload.</p>';return;}
+  try{initScene();}catch(e){document.querySelector('.stage').innerHTML='<p class="hint" style="padding:20px">This browser could not start WebGL, which the 3D view needs.</p>';return;}
+  new ResizeObserver(size).observe(cv);
+  let s=d&&d.em?d:null;
+  if(!s){try{const j=JSON.parse(localStorage.getItem('gravbench3d.v1'));if(j&&j.em&&j.zone&&j.cam&&j.slice)s=j;}catch(e){}}
+  boot(s||loadPreset('twin'));
+}
+const hot=window.claude&&window.claude.hot;
+if(hot)hot.snapshot(()=>state);
+if(hot&&hot.ready)hot.ready(start);else start(hot&&hot.data||{});
+</script>
+</body>
+</html>

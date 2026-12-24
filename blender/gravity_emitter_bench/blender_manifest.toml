@@ -1,0 +1,11 @@
+schema_version = "1.0.0"
+
+id = "gravity_emitter_bench"
+version = "1.0.0"
+name = "Gravity Emitter Bench"
+tagline = "Design ship decks around artificial gravity emitters"
+maintainer = "Gravity Emitter Bench project"
+type = "add-on"
+tags = ["Object", "Mesh"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
