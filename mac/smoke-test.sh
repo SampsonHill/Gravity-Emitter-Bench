@@ -97,16 +97,12 @@ share_code() {
 
 start
 screencapture -x "$shots/start.png"
-sips -Z 1000 -s format jpeg -s formatOptions 45 "$shots/start.png" --out "$run/t.jpg" >/dev/null; echo "SHOT-BEGIN"; base64 -b 200 -i "$run/t.jpg"; echo "SHOT-END"
 
-# The 3D view needs Metal. Without it the page only shows a message, as it would in Safari.
-metal=$(swift -e 'import Metal; print(MTLCopyAllDevices().count)')
-echo "Metal graphics devices: $metal"
-swift mac/webgl-probe.swift || true
-sleep 15; screencapture -x "$run/s.png"
-sips -Z 1000 -s format jpeg -s formatOptions 45 "$run/s.png" --out "$run/s.jpg" >/dev/null; echo "SAF-BEGIN"; base64 -b 200 -i "$run/s.jpg"; echo "SAF-END"
-if [ "$metal" = 0 ]; then
-  echo "SKIPPED: this Mac has no Metal graphics, so only opening the app was tested"
+# WebGL needs a graphics device from Apple's "Mac 2" family. GitHub's Intel machines have only
+# a basic virtual one, so there the page can show nothing but its "could not start WebGL" note.
+graphics=$(swift -e 'import Metal; print(MTLCopyAllDevices().contains { $0.supportsFamily(.mac2) })')
+if [ "$graphics" != true ]; then
+  echo "SKIPPED: no graphics for the 3D view on this Mac, so only opening the app was tested"
   exit 0
 fi
 

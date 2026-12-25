@@ -10,11 +10,11 @@ permissions:
 
 jobs:
   build:
-    # One Intel Mac and one Apple silicon Mac, so both halves of the app get tested.
+    # One Apple silicon Mac and one Intel Mac, so both halves of the app get tested.
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel, macos-15, macos-26]
+        os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -24,7 +24,7 @@ jobs:
       - name: Test
         run: mac/smoke-test.sh
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'macos-15-intel'
+        if: matrix.os == 'macos-15'
         with:
           name: Gravity Emitter Bench Mac
           path: dist/Gravity Emitter Bench Mac.zip
@@ -33,3 +33,28 @@ jobs:
         with:
           name: screenshots ${{ matrix.os }}
           path: dist/screenshots
+
+  # Puts the tested zip in releases/ on the branch being worked on. It never commits to main:
+  # the zip arrives there when the branch is merged.
+  release:
+    needs: build
+    if: github.ref_type == 'branch' && github.ref_name != github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: Gravity Emitter Bench Mac
+          path: releases
+      - name: Commit the zip
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "releases/Gravity Emitter Bench Mac.zip"
+          git diff --cached --quiet && exit 0
+          git commit -m "Update the Mac app in releases"
+          git push
