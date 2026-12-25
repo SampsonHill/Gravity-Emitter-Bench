@@ -58,7 +58,8 @@ on run {processName, label}
     set frontmost to true
     set problem to "not found"
     repeat 5 times
-      repeat with e in (entire contents of window 1)
+      set found to entire contents of window 1
+      repeat with e in found
         try
           if role of e is "AXButton" then
             set t to ""
@@ -72,7 +73,7 @@ on run {processName, label}
             end if
           end if
         on error message
-          if message does not contain "Invalid index" then set problem to message
+          set problem to message
         end try
       end repeat
       delay 1
@@ -102,7 +103,7 @@ sips -Z 1000 -s format jpeg -s formatOptions 45 "$shots/start.png" --out "$run/t
 metal=$(swift -e 'import Metal; print(MTLCopyAllDevices().count)')
 echo "Metal graphics devices: $metal"
 swift mac/webgl-probe.swift || true
-open -a Safari index.html; sleep 8; screencapture -x "$run/s.png"; pkill -x Safari || true
+sleep 15; screencapture -x "$run/s.png"
 sips -Z 1000 -s format jpeg -s formatOptions 45 "$run/s.png" --out "$run/s.jpg" >/dev/null; echo "SAF-BEGIN"; base64 -b 200 -i "$run/s.jpg"; echo "SAF-END"
 if [ "$metal" = 0 ]; then
   echo "SKIPPED: this Mac has no Metal graphics, so only opening the app was tested"
