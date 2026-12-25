@@ -10,7 +10,7 @@ A simulator for designing spaceships around artificial gravity fields. Place emi
 | **Keep a copy that works offline** | **[3D simulator as a web page](https://github.com/SampsonHill/Gravity-Emitter-Bench/raw/main/releases/Gravity%20Emitter%20Bench%20Web%20Page.zip)** | For Windows, Mac or Linux. Unzip it and open `Gravity emitter bench 3D.html` in a browser. It works offline. |
 | **Use it in Blender 4.2 or later** | **[Blender add-on](https://github.com/SampsonHill/Gravity-Emitter-Bench/raw/main/releases/gravity_emitter_bench-1.0.0.zip)** | Keep it zipped. In Blender, open **Edit > Preferences > Get Extensions**, and choose **Install from Disk** in the menu at the top right. |
 
-The separate Windows program is not offered for now, because Microsoft Edge blocks its download as a virus. The browser and offline versions have the same simulator.
+The separate Windows program is not offered for now, because Windows flags its download as a virus. The browser and offline versions have the same simulator.
 
 ## Run it from the source
 
@@ -24,7 +24,7 @@ Open `index.html` in a browser. There is nothing to install or build.
 | `lib/three.min.js` | The three.js r128 graphics library that the 3D simulator uses. |
 | `2d/index.html` | The earlier 2D simulator. |
 | `blender/gravity_emitter_bench/` | Source of the Blender add-on (Blender 4.2 or later). |
-| `releases/` | Ready-to-share copies: the single-file web page, the Windows program and the Blender add-on zip. |
+| `releases/` | Ready-to-share copies: the single-file web page, also zipped, and the Blender add-on zip. |
 
 The files in `releases/` are built copies. They do not change when you edit the source.
 
