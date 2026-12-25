@@ -14,9 +14,16 @@ Open `index.html` in a browser. There is nothing to install or build.
 | `lib/three.min.js` | The three.js r128 graphics library that the 3D simulator uses. |
 | `2d/index.html` | The earlier 2D simulator. |
 | `blender/gravity_emitter_bench/` | Source of the Blender add-on (Blender 4.2 or later). |
-| `releases/` | Ready-to-share copies: the single-file web page, the Windows program and the Blender add-on zip. |
+| `mac/` | Source of the Mac app, a small window around `index.html`, and the script that builds it. |
+| `releases/` | Ready-to-share copies: the single-file web page, the Windows program, the Mac app and the Blender add-on zip. |
 
 The files in `releases/` are built copies. They do not change when you edit the source.
+
+## Mac app
+
+`releases/Gravity Emitter Bench Mac.zip` runs on macOS 12 or later, on Apple silicon and Intel Macs. It is not signed with an Apple developer certificate, so macOS blocks the first launch. The `README.txt` in the zip says how to allow it.
+
+GitHub builds and tests the app on a Mac each time `index.html`, `lib/` or `mac/` changes. To get the new build, open the Actions tab, choose the latest "Mac app" run and download the "Gravity Emitter Bench Mac" artifact. To build it yourself on a Mac with Xcode's command line tools, run `mac/build.sh`.
 
 ## Mouse controls (3D)
 

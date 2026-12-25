@@ -1,0 +1,29 @@
+name: Mac app
+
+on:
+  push:
+    paths: [index.html, "lib/**", "mac/**", .github/workflows/mac.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: mac/build.sh
+      - name: Test
+        run: mac/smoke-test.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Gravity Emitter Bench Mac
+          path: dist/Gravity Emitter Bench Mac.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: dist/screenshots
