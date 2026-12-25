@@ -27,4 +27,4 @@ The files in `releases/` are built copies. They do not change when you edit the 
 
 ## License
 
-MIT, see `LICENSE`. The Blender add-on is GPL-3.0-or-later, and three.js is MIT.
+CC0 1.0 (public domain), see `LICENSE`. Two parts keep their own licenses: the Blender add-on is GPL-3.0-or-later, and three.js is MIT.
