@@ -1,0 +1,14 @@
+name: Probe
+on:
+  push:
+    paths: ["probe/**"]
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          swiftc -swift-version 5 probe/main.swift -o /tmp/probe && /tmp/probe
+          open -a Safari index.html; sleep 25; screencapture -x /tmp/s.png
+          sips -Z 800 -s format jpeg -s formatOptions 40 /tmp/s.png --out /tmp/s.jpg >/dev/null; echo IMG-BEGIN e-safari; base64 -b 200 -i /tmp/s.jpg; echo IMG-END
