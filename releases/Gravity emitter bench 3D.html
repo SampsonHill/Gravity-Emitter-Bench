@@ -249,10 +249,27 @@ details.in summary{cursor:pointer;color:var(--mute);font-size:13px}
 
   <section class="panel">
     <h2>Export for Godot</h2>
-    <div class="row"><div class="top"><label for="gN">Gravity boxes per side</label><output id="gNO">8</output></div><input type="range" id="gN" min="4" max="16" step="1" value="8"></div>
-    <button class="btn primary" id="gExp" style="margin-top:10px">Download Godot 4 scene (.zip)</button>
-    <p class="hint" id="gMsg" style="color:var(--ink);margin-top:8px"></p>
-    <p class="hint" style="margin-top:8px">One scene file for Godot 4: a grid of Area3D gravity boxes filling the mapped volume, plus a script on the root node that returns the exact field at any point.</p>
+    <p class="hint" style="margin-bottom:10px">Bakes the field around your ship into one gravity grid, so the game only looks values up. The zip is a Godot 4 project you can open and walk around in; copy its <b>ship_gravity</b> folder into your own game.</p>
+    <div class="zed" id="shipEd" style="margin-top:0"></div>
+    <div style="display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      <button class="btn" id="shFit">Fit ship size to emitters</button>
+      <div class="layers"><label><input type="checkbox" id="lyShip"> show ship box</label></div>
+    </div>
+    <div class="zed" style="margin-top:0">
+      <div class="row"><div class="top"><label for="bM">Reach outside the ship, at most</label><output id="bMO"></output></div><input type="range" id="bM" min="0" max="50" step="1"></div>
+      <div class="row"><div class="top"><label for="bC">Trim the outer edge where gravity is under</label><output id="bCO"></output></div><input type="range" id="bC" min="0" max="0.5" step="0.01"></div>
+      <div class="row"><div class="top"><label for="bN">Grid points along the longest side</label><output id="bNO"></output></div><input type="range" id="bN" min="24" max="128" step="4"></div>
+    </div>
+    <p class="hint" id="bInfo" style="margin-bottom:10px"></p>
+    <button class="btn primary" id="bExp">Download baked gravity for Godot 4 (.zip)</button>
+    <p class="hint" id="bMsg" role="status" style="color:var(--ink);margin-top:8px"></p>
+    <p class="hint" style="margin-top:8px">Zero-gravity pockets inside the ship, or enclosed by stronger gravity, stay in the grid. Trimming only works inward from the outside.</p>
+    <details class="in" style="margin-bottom:0"><summary>Older export: separate gravity boxes</summary>
+      <div class="row" style="margin-top:10px"><div class="top"><label for="gN">Gravity boxes per side</label><output id="gNO">8</output></div><input type="range" id="gN" min="4" max="16" step="1" value="8"></div>
+      <button class="btn" id="gExp" style="margin-top:10px">Download Area3D boxes (.zip)</button>
+      <p class="hint" id="gMsg" style="color:var(--ink);margin-top:8px"></p>
+      <p class="hint" style="margin-top:8px">A stepped grid of Area3D boxes filling the mapped volume, plus a script that calculates the exact field at any point.</p>
+    </details>
   </section>
 
   <section class="panel">
@@ -286,6 +303,403 @@ details b{font-weight:500}
 </details>
 </div>
 
+<!-- Files that go into the Godot export as they are -->
+<script type="text/plain" id="gdGrid">
+class_name GravityGrid
+extends Resource
+## A gravity field baked by Gravity Emitter Bench: one vector (m/s^2) per grid point.
+
+## Number of points along x, y and z.
+@export var size: Vector3i
+## Position of the first point, in the ship's own space (metres).
+@export var origin: Vector3
+## Distance between neighbouring points (metres).
+@export var spacing: float = 1.0
+## Three 32-bit floats per point. x changes fastest, then y, then z.
+@export_storage var data: PackedByteArray
+
+var _field: PackedVector3Array
+
+
+## Gravity (m/s^2) at a point in the ship's own space, blended from the 8 nearest
+## grid points. Zero outside the grid.
+func sample(local_pos: Vector3) -> Vector3:
+	if _field.is_empty():
+		_field = data.to_vector3_array()
+	var p: Vector3 = (local_pos - origin) / spacing
+	if not (p.x >= 0.0 and p.y >= 0.0 and p.z >= 0.0 \
+			and p.x < size.x - 1 and p.y < size.y - 1 and p.z < size.z - 1):
+		return Vector3.ZERO
+	var c := Vector3i(p)
+	var t: Vector3 = p - Vector3(c)
+	var row: int = size.x
+	var layer: int = size.x * size.y
+	var i: int = c.x + c.y * row + c.z * layer
+	var near: Vector3 = _field[i].lerp(_field[i + 1], t.x).lerp(
+			_field[i + row].lerp(_field[i + row + 1], t.x), t.y)
+	i += layer
+	var far: Vector3 = _field[i].lerp(_field[i + 1], t.x).lerp(
+			_field[i + row].lerp(_field[i + row + 1], t.x), t.y)
+	return near.lerp(far, t.z)
+</script>
+<script type="text/plain" id="gdShip">
+class_name ShipGravity
+extends Area3D
+## Artificial gravity for one ship, read from a baked GravityGrid.
+##
+## Make this a child of the ship so the field moves and turns with it.
+## RigidBody3Ds inside are pulled automatically. A CharacterBody3D has to ask:
+##     velocity += ShipGravity.total_at(self) * delta
+
+const GROUP := &"ship_gravity"
+
+@export var grid: GravityGrid
+## 0 is off and 1 is fully on. Anything between scales the whole field.
+@export_range(0.0, 1.0, 0.01) var strength: float = 1.0:
+	set(value):
+		if value == strength:
+			return
+		strength = value
+		for body in _bodies:
+			body.sleeping = false
+
+var _bodies: Array[RigidBody3D] = []
+var _tween: Tween
+
+
+func _ready() -> void:
+	add_to_group(GROUP)
+	body_entered.connect(_on_body_entered)
+	body_exited.connect(_on_body_exited)
+
+
+## Moves the strength to a new value over some seconds, for example
+## charge_to(1.0, 5.0) to charge up or charge_to(0.0) to cut gravity for warp.
+func charge_to(target: float, seconds: float = 0.0) -> void:
+	if _tween:
+		_tween.kill()
+	if seconds <= 0.0:
+		strength = target
+		return
+	_tween = create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	_tween.tween_property(self, ^"strength", target, seconds)
+
+
+## This ship's gravity (m/s^2, world direction) at a world position.
+func gravity_at(global_pos: Vector3) -> Vector3:
+	if strength <= 0.0 or grid == null:
+		return Vector3.ZERO
+	return global_basis.orthonormalized() * grid.sample(to_local(global_pos)) * strength
+
+
+## The gravity of every ship added together, at a node's position.
+static func total_at(node: Node3D) -> Vector3:
+	var g := Vector3.ZERO
+	for field: ShipGravity in node.get_tree().get_nodes_in_group(GROUP):
+		g += field.gravity_at(node.global_position)
+	return g
+
+
+func _physics_process(_delta: float) -> void:
+	if strength <= 0.0:
+		return
+	for body in _bodies:
+		if body.sleeping or body.freeze:
+			continue
+		var g: Vector3 = gravity_at(body.to_global(body.center_of_mass))
+		if g != Vector3.ZERO:
+			body.apply_central_force(g * body.mass * body.gravity_scale)
+
+
+func _on_body_entered(body: Node3D) -> void:
+	# The ship's own hull must not be pulled by its own gravity.
+	if body is RigidBody3D and not body.is_ancestor_of(self):
+		_bodies.append(body)
+
+
+func _on_body_exited(body: Node3D) -> void:
+	if body is RigidBody3D:
+		_bodies.erase(body)
+</script>
+<script type="text/plain" id="gdTest">
+extends Node3D
+## Builds a simple stand-in ship around the baked gravity so you can walk around in it.
+
+@export var ship_center: Vector3
+@export var ship_size: Vector3
+@export var deck_center: Vector3
+@export var deck_size: Vector3
+@export var deck_down: Vector3 = Vector3.DOWN
+
+const G0 := 9.80665
+
+@onready var _gravity: ShipGravity = $ShipGravity
+@onready var _player: CharacterBody3D = $Player
+@onready var _arrows: MultiMeshInstance3D = $Arrows
+@onready var _hud: Label = $Hud/Label
+
+var _crates: Array[RigidBody3D] = []
+
+
+func _ready() -> void:
+	_build_hull()
+	_build_deck()
+	_build_arrows()
+	var across: Vector3 = _deck_across()
+	for i in 6:
+		_add_crate(deck_center + across * (i - 2.5) * 1.6)
+	_player.global_position = deck_center + deck_down.cross(across) * minf(4.0, _deck_extent(deck_down.cross(across)) * 0.35)
+	_player.basis = Basis(Quaternion(Vector3.UP, -deck_down)) if absf(deck_down.y) < 0.99 else Basis(Vector3.RIGHT, PI if deck_down.y > 0.0 else 0.0)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo():
+		return
+	match (event as InputEventKey).physical_keycode:
+		KEY_1:
+			_gravity.charge_to(0.0)
+		KEY_2:
+			_gravity.charge_to(0.0)
+			_gravity.charge_to(1.0, 5.0)
+		KEY_3:
+			_gravity.charge_to(1.0)
+		KEY_V:
+			_arrows.visible = not _arrows.visible
+		KEY_C:
+			_add_crate(_player.eye_position() + _player.look_direction() * 2.5)
+
+
+func _process(_delta: float) -> void:
+	var g: Vector3 = ShipGravity.total_at(_player)
+	var inside: bool = AABB(ship_center - ship_size / 2.0, ship_size).has_point(_player.global_position)
+	_hud.text = "Gravity here %.2f g    Ship strength %d%%    %s    %s\n" % [
+		g.length() / G0, roundi(_gravity.strength * 100.0),
+		"inside the ship" if inside else "outside the ship",
+		"flying" if _player.flying else "walking"]
+	_hud.text += "1 off   2 charge up (5 s)   3 on   |   WASD move   Space jump   F fly through walls   C drop a crate   V arrows   Esc free the mouse"
+
+
+func _deck_across() -> Vector3:
+	return Vector3.BACK if absf(deck_down.x) > 0.5 else Vector3.RIGHT
+
+
+func _deck_extent(axis: Vector3) -> float:
+	return absf(axis.dot(deck_size))
+
+
+func _build_hull() -> void:
+	var wall := StandardMaterial3D.new()
+	wall.albedo_color = Color(0.6, 0.75, 1.0, 0.07)
+	wall.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wall.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for axis in 3:
+		for side: float in [-1.0, 1.0]:
+			var size: Vector3 = ship_size
+			size[axis] = 0.4
+			var pos: Vector3 = ship_center
+			pos[axis] += side * (ship_size[axis] / 2.0 - 0.2)
+			_add_slab(pos, size, wall)
+
+
+func _build_deck() -> void:
+	var floor_material := StandardMaterial3D.new()
+	floor_material.albedo_color = Color(0.24, 0.3, 0.36)
+	var size: Vector3 = deck_size
+	size[deck_down.abs().max_axis_index()] = 0.4
+	_add_slab(deck_center + deck_down * (_deck_extent(deck_down) / 2.0 + 0.2), size, floor_material)
+
+
+func _add_slab(pos: Vector3, size: Vector3, material: Material) -> void:
+	var body := StaticBody3D.new()
+	body.position = pos
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	body.add_child(shape)
+	body.add_child(_box_mesh(size, material))
+	add_child(body)
+
+
+func _box_mesh(size: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh.material = material
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	return instance
+
+
+func _add_crate(pos: Vector3) -> void:
+	var crate := RigidBody3D.new()
+	crate.mass = 20.0
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3.ONE * 0.8
+	shape.shape = box
+	crate.add_child(shape)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.9, 0.62, 0.3)
+	crate.add_child(_box_mesh(box.size, material))
+	add_child(crate)
+	crate.global_position = pos
+	_crates.append(crate)
+
+
+## One arrow per sample point, pointing the way things fall at full strength.
+## Red is under 0.15 g, blue is light, green is close to 1 g and yellow is heavy.
+func _build_arrows() -> void:
+	var grid: GravityGrid = _gravity.grid
+	var extent: Vector3 = Vector3(grid.size - Vector3i.ONE) * grid.spacing
+	var step: float = maxf(extent[extent.max_axis_index()] / 22.0, 2.0)
+	var places: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	for x in int(extent.x / step) + 1:
+		for y in int(extent.y / step) + 1:
+			for z in int(extent.z / step) + 1:
+				var p: Vector3 = grid.origin + Vector3(x, y, z) * step
+				var g: Vector3 = grid.sample(p)
+				var strength: float = g.length() / G0
+				if strength < 0.02:
+					continue
+				var turn := Quaternion(Vector3.UP, g.normalized()) if g.normalized().y > -0.999 else Quaternion(Vector3.RIGHT, PI)
+				var length: float = step * clampf(0.25 + 0.45 * strength, 0.25, 0.8)
+				places.append(Transform3D(Basis(turn).scaled_local(Vector3(step * 0.025, length, step * 0.025)), p))
+				colors.append(Color.INDIAN_RED if strength < 0.15 else Color.CORNFLOWER_BLUE if strength < 0.8 \
+						else Color.MEDIUM_SEA_GREEN if strength <= 1.2 else Color.GOLD)
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 1.0
+	cone.height = 1.0
+	cone.radial_segments = 6
+	cone.rings = 0
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cone.material = material
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_colors = true
+	multi.mesh = cone
+	multi.instance_count = places.size()
+	for i in places.size():
+		multi.set_instance_transform(i, places[i])
+		multi.set_instance_color(i, colors[i])
+	_arrows.multimesh = multi
+</script>
+<script type="text/plain" id="gdPlayer">
+extends CharacterBody3D
+## First-person walker that stands up along whatever gravity it is in.
+
+const WALK_SPEED := 6.0
+const FLY_SPEED := 25.0
+const JUMP_SPEED := 4.0
+const FLOATING_BELOW := 0.3  # m/s^2: weaker than this, there is no useful "up"
+
+var flying := false
+
+@onready var _camera: Camera3D = $Camera
+
+
+func _ready() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func eye_position() -> Vector3:
+	return _camera.global_position
+
+
+func look_direction() -> Vector3:
+	return -_camera.global_basis.z
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		rotate_object_local(Vector3.UP, -event.relative.x * 0.0025)
+		_camera.rotation.x = clampf(_camera.rotation.x - event.relative.y * 0.0025, -1.5, 1.5)
+	elif event is InputEventMouseButton and event.pressed:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == KEY_ESCAPE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		elif event.physical_keycode == KEY_F:
+			flying = not flying
+			velocity = Vector3.ZERO
+
+
+func _physics_process(delta: float) -> void:
+	var move := Vector3(_axis(KEY_A, KEY_D), 0.0, _axis(KEY_W, KEY_S)).limit_length()
+	var gravity: Vector3 = ShipGravity.total_at(self)
+	if gravity.length() > FLOATING_BELOW:
+		_stand_along(-gravity.normalized(), delta)
+	if flying:
+		global_position += _camera.global_basis * move * FLY_SPEED * delta
+		return
+	if gravity.length() <= FLOATING_BELOW:
+		# Floating: push off gently in the direction you look.
+		velocity += gravity * delta + _camera.global_basis * move * 3.0 * delta
+		move_and_slide()
+		return
+	velocity += gravity * delta
+	var falling: Vector3 = velocity.project(up_direction)
+	var along: Vector3 = velocity - falling
+	var wanted: Vector3 = (basis * move).slide(up_direction) * WALK_SPEED
+	along = along.move_toward(wanted, (40.0 if is_on_floor() else 6.0) * delta)
+	if is_on_floor() and Input.is_physical_key_pressed(KEY_SPACE):
+		falling = up_direction * JUMP_SPEED
+	velocity = along + falling
+	move_and_slide()
+
+
+func _stand_along(up: Vector3, delta: float) -> void:
+	up_direction = up
+	var angle: float = basis.y.angle_to(up)
+	if angle < 0.0001:
+		return
+	var axis: Vector3 = basis.y.cross(up)
+	axis = axis.normalized() if axis.length() > 0.001 else basis.x
+	basis = (Basis(axis, minf(angle, 4.0 * delta)) * basis).orthonormalized()
+
+
+func _axis(negative: Key, positive: Key) -> float:
+	return float(Input.is_physical_key_pressed(positive)) - float(Input.is_physical_key_pressed(negative))
+</script>
+<script type="text/plain" id="gdReadme">
+Baked ship gravity for Godot 4, from Gravity Emitter Bench
+
+{{SUMMARY}}
+
+TRY IT
+1. Unzip this folder, then in Godot's Project Manager choose Import and pick project.godot.
+2. Press F5. You start on the deck with some crates.
+3. Keys: 1 gravity off, 2 charge up, 3 on, WASD move, Space jump, F fly through
+   walls, C drop a crate, V show or hide the arrows.
+   Arrows: red under 0.15 g, blue light, green 0.8 to 1.2 g, yellow heavy.
+The hull here is only a box with the size you typed in the bench.
+
+USE IT IN YOUR GAME
+1. Copy the ship_gravity folder into your project. For a second ship design, put
+   its two files (.tres and .tscn) in that same folder; both share the scripts.
+2. Drag {{STEM}}_gravity.tscn into your ship scene, as a child of the ship, at the
+   ship's origin. x runs aft to bow, y is up, z is across the beam. Units are metres.
+3. RigidBody3Ds inside it are pulled by themselves. Set the node's Collision Mask
+   to the layers your loose objects use.
+4. In your player script (CharacterBody3D), add:
+       velocity += ShipGravity.total_at(self) * delta
+       up_direction = -ShipGravity.total_at(self).normalized()   # when not zero
+   CharacterBody3D.get_gravity() does not see this field.
+
+OFF, CHARGE UP, ON
+       $ShipGravity.charge_to(0.0)        # off, or in warp
+       $ShipGravity.charge_to(1.0, 5.0)   # charge up over 5 seconds
+       $ShipGravity.charge_to(1.0)        # on
+
+GOOD TO KNOW
+- New Godot projects pull everything down at 9.8 m/s^2. For a space game set
+  Project Settings > Physics > 3D > Default Gravity to 0, or the two add up.
+- Changing the emitters means exporting again and replacing the .tres and .tscn.
+- Made for and tested in Godot 4.7.
+</script>
 <script>/**
  * @license
  * Copyright 2010-2021 Three.js Authors
@@ -435,6 +849,56 @@ function loadPreset(k){
   const zone=Object.assign({},p.zone);if(p.norm)normalise(em,zone);
   return {em,zone,ext:p.span,slice:{plane:'side',off:0},cam:{az:.62,el:.38,r:p.span*1.9,t:[0,0,0]},preset:k,sel:em[0].id,probe:null,nid:em.length+1};
 }
+function autoShip(ems,z){ // placeholder hull: a box around every emitter and the deck volume
+  const lo=[z.x-z.w/2,z.y-z.h/2,z.z-z.d/2],hi=[z.x+z.w/2,z.y+z.h/2,z.z+z.d/2];
+  for(const e of ems)for(const q of elemPoints(e,2,48,1))for(let i=0;i<3;i++){lo[i]=Math.min(lo[i],q[i]-e.a);hi[i]=Math.max(hi[i],q[i]+e.a);}
+  const c=lo.map((v,i)=>Math.round(v+hi[i])/2),s=lo.map((v,i)=>Math.max(1,2*Math.ceil(Math.max(hi[i]-c[i],c[i]-v)-1e-6)));
+  return {x:c[0],y:c[1],z:c[2],w:s[0],h:s[1],d:s[2]};
+}
+function gridPlan(ship,margin,n){ // cubic cells; the outermost layer of points lies beyond the margin, so it is always zero
+  const half=[ship.w/2,ship.h/2,ship.d/2],c=[ship.x,ship.y,ship.z],step=2*(Math.max(...half)+margin)/(n-3);
+  const size=half.map(h=>2*Math.ceil((h+margin)/step+.01)+1);
+  return {step,half,c,size,origin:size.map((k,i)=>c[i]-(k-1)/2*step)};
+}
+function bakeGrid(S,ship,o){ // o: margin (m), cut (g), n (points along the longest side), fade (m)
+  const {step,half,c,size,origin}=gridPlan(ship,o.margin,o.n),[nx,ny,nz]=size,N=nx*ny*nz,V=new Float32Array(N*3),st=new Uint8Array(N); // st: 0 ship, 1 around it, 2 cut away
+  const stack=[],cut=o.cut*G0;
+  for(let k=0,q=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++,q++){
+    const x=origin[0]+i*step,y=origin[1]+j*step,z=origin[2]+k*step,dx=Math.abs(x-c[0])-half[0],dy=Math.abs(y-c[1])-half[1],dz=Math.abs(z-c[2])-half[2];
+    if(Math.max(dx,dy,dz)>=step){ // points next to the hull always stay, so blending never reaches inside the ship
+      if(i===0||j===0||k===0||i===nx-1||j===ny-1||k===nz-1||Math.hypot(Math.max(dx,0),Math.max(dy,0),Math.max(dz,0))>o.margin){st[q]=2;stack.push(q);continue;}
+      st[q]=1;}
+    const g=fieldAt(S,x,y,z);V[3*q]=g[0];V[3*q+1]=g[1];V[3*q+2]=g[2];
+  }
+  const nb=[1,-1,nx,-nx,nx*ny,-nx*ny];
+  while(stack.length){const q=stack.pop(),i=q%nx,j=Math.floor(q/nx)%ny,k=Math.floor(q/(nx*ny)),in6=[i<nx-1,i>0,j<ny-1,j>0,k<nz-1,k>0];
+    for(let a=0;a<6;a++){if(!in6[a])continue;const p=q+nb[a];if(st[p]===1&&Math.hypot(V[3*p],V[3*p+1],V[3*p+2])<cut){st[p]=2;stack.push(p);}}}
+  const R=Math.min(8,Math.ceil(o.fade/step)-1),W=[]; // blending between points already fades over one step
+  for(let k=-R;k<=R;k++)for(let j=-R;j<=R;j++)for(let i=-R;i<=R;i++){const d=Math.hypot(i,j,k)*step;if(d>0&&d<o.fade)W.push([i,j,k,d/o.fade]);}
+  W.sort((a,b)=>a[3]-b[3]);
+  const lo=[nx,ny,nz],hi=[0,0,0];let kept=0;
+  for(let k=0,q=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++,q++){
+    if(st[q]===2){V[3*q]=V[3*q+1]=V[3*q+2]=0;continue;}
+    kept++;lo[0]=Math.min(lo[0],i);lo[1]=Math.min(lo[1],j);lo[2]=Math.min(lo[2],k);hi[0]=Math.max(hi[0],i);hi[1]=Math.max(hi[1],j);hi[2]=Math.max(hi[2],k);
+    if(st[q]===1)for(const w of W){const a=i+w[0],b=j+w[1],d=k+w[2];if(a<0||b<0||d<0||a>=nx||b>=ny||d>=nz)continue;
+      if(st[(d*ny+b)*nx+a]===2){V[3*q]*=w[3];V[3*q+1]*=w[3];V[3*q+2]*=w[3];break;}}
+  }
+  const l=lo.map(v=>Math.max(0,v-1)),h=hi.map((v,i)=>Math.min(size[i]-1,v+1)),sz=h.map((v,i)=>v-l[i]+1),out=new Float32Array(sz[0]*sz[1]*sz[2]*3);let w=0;
+  for(let k=l[2];k<=h[2];k++)for(let j=l[1];j<=h[1];j++){const a=3*((k*ny+j)*nx+l[0]);out.set(V.subarray(a,a+3*sz[0]),w);w+=3*sz[0];}
+  return {size:sz,origin:l.map((v,i)=>origin[i]+v*step),step,data:out,kept};
+}
+function gridAt(B,x,y,z){ // the same lookup the Godot script does
+  const [nx,ny,nz]=B.size,u=(x-B.origin[0])/B.step,v=(y-B.origin[1])/B.step,w=(z-B.origin[2])/B.step;if(!(u>=0&&v>=0&&w>=0&&u<nx-1&&v<ny-1&&w<nz-1))return [0,0,0];
+  const i=Math.floor(u),j=Math.floor(v),k=Math.floor(w),a=u-i,b=v-j,c=w-k,r=[0,0,0];
+  for(let m=0;m<8;m++){const t=(m&1?a:1-a)*(m&2?b:1-b)*(m&4?c:1-c),q=3*(((k+(m>>2))*ny+j+(m>>1&1))*nx+i+(m&1));r[0]+=t*B.data[q];r[1]+=t*B.data[q+1];r[2]+=t*B.data[q+2];}
+  return r;
+}
+function gridError(B,S,ship){ // furthest the baked grid gets from the exact field inside a box, in g
+  let e=0;const fr=v=>v-Math.floor(v);
+  for(let i=1;i<=4000;i++){const x=ship.x+ship.w*(fr(i*.8191725134)-.5),y=ship.y+ship.h*(fr(i*.6710436067)-.5),z=ship.z+ship.d*(fr(i*.5497004779)-.5),b=gridAt(B,x,y,z),g=fieldAt(S,x,y,z);
+    e=Math.max(e,Math.hypot(b[0]-g[0],b[1]-g[1],b[2]-g[2])/G0);}
+  return e;
+}
 //</core>
 
 const $=id=>document.getElementById(id);
@@ -502,6 +966,7 @@ function buildZone(){
   const box=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(z.w,z.h,z.d)),new THREE.LineBasicMaterial({color:0x9ff0bf,depthTest:false}));box.renderOrder=5;box.position.set(z.x,z.y,z.z);gZone.add(box);
   const d=DOWN[z.down],len=Math.min(z.w,z.h,z.d)*.45+2;
   gZone.add(new THREE.ArrowHelper(new THREE.Vector3(...d),new THREE.Vector3(z.x-d[0]*len/2,z.y-d[1]*len/2,z.z-d[2]*len/2),len,0x9ff0bf,len*.35,len*.2));
+  if($('lyShip').checked){const h=shipOf(),sb=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(h.w,h.h,h.d)),new THREE.LineBasicMaterial({color:0xe7eaf0,transparent:true,opacity:.6}));sb.position.set(h.x,h.y,h.z);gZone.add(sb);}
 }
 function contour(v,n,lv,cw){
   tctx.beginPath();
@@ -621,6 +1086,7 @@ function refresh(heavyNow){
 function pill(el,cls,txt){el.className='pill '+cls;el.textContent=txt;}
 const tag=e=>({point:'P',axis:'A',torus:'T'})[e.type]+e.id;
 function readouts(){
+  if(!state.ship)shipEd();
   const p=state.probe;
   if(p){const g=fieldAt(S,p.x,p.y,p.z),gx=g[0],gy=g[1],gz=g[2],m=Math.hypot(gx,gy,gz),d=DOWN[state.zone.down];
     $('rPos').textContent=p.x.toFixed(0)+', '+p.y.toFixed(0)+', '+p.z.toFixed(0)+' m';$('rMag').textContent=fg(m/G0)+' g';
@@ -686,6 +1152,18 @@ $('editor').addEventListener('click',ev=>{
   if(b.id==='dup'||b.id==='mir'){const n=Object.assign({},e,{id:state.nid++});if(b.id==='dup'){n.x+=10;n.y+=10;}else{n.x=-e.x;n.y=-e.y;n.z=-e.z;n.m=-e.m;if(!e.x&&!e.y&&!e.z)n.y=20;}state.em.push(n);state.sel=n.id;state.sels=[n.id];}
   changed();editor();
 });
+const shipOf=()=>state.ship||autoShip(state.em,state.zone); // follows the emitters until the size is edited
+function shipEd(){const s=shipOf(),l=Math.max(100,Math.round(state.ext*.6)),L=Math.max(300,Math.round(state.ext*1.5)),open=$('shipMore')&&$('shipMore').open;
+  $('shipEd').innerHTML=rng('Ship length (x)','w',1,L,1,s.w,s.w+' m','s')+rng('Ship height (y)','h',1,L,1,s.h,s.h+' m','s')+rng('Ship width (z)','d',1,L,1,s.d,s.d+' m','s')
+   +'<details class="in" id="shipMore" style="margin:0"'+(open?' open':'')+'><summary>Move the ship box</summary><div class="zed">'+rng('Centre along hull, x','x',-l,l,.5,s.x,s.x+' m','s')+rng('Centre height, y','y',-l,l,.5,s.y,s.y+' m','s')+rng('Centre across beam, z','z',-l,l,.5,s.z,s.z+' m','s')+'</div></details>';
+  bakeUI();}
+$('shipEd').addEventListener('input',ev=>{const t=ev.target,key=t.dataset.k;if(!key)return;const v=parseFloat(t.value);state.ship=Object.assign({},shipOf(),{[key]:v});$('so-'+key).textContent=v+' m';$('lyShip').checked=true;buildZone();render();bakeUI();save();});
+$('shFit').addEventListener('click',()=>{pushUndo();state.ship=null;$('lyShip').checked=true;shipEd();buildZone();render();save();});
+$('lyShip').addEventListener('change',()=>{buildZone();render();});
+function bakeUI(){const b=state.bake,p=gridPlan(shipOf(),b.margin,b.n),n=p.size[0]*p.size[1]*p.size[2];
+  setR('bM',b.margin);$('bMO').textContent=b.margin+' m';setR('bC',b.cut);$('bCO').textContent=b.cut.toFixed(2)+' g';setR('bN',b.n);$('bNO').textContent=b.n;
+  $('bInfo').textContent='Up to '+p.size.join(' × ')+' points, one every '+p.step.toFixed(1)+' m, about '+(n*16/1048576).toFixed(1)+' MB before trimming.';}
+for(const [id,k] of [['bM','margin'],['bC','cut'],['bN','n']])$(id).addEventListener('input',ev=>{state.bake[k]=k==='n'?clamp(Math.round(+ev.target.value),24,128):Math.max(0,+ev.target.value);bakeUI();save();});
 $('zoneEd').addEventListener('input',ev=>{const t=ev.target,key=t.dataset.k;if(!key)return;const v=parseFloat(t.value);state.zone[key]=v;$('zo-'+key).textContent=v+' m';refresh(false);save();});
 $('chips').addEventListener('click',ev=>{const b=ev.target.closest('[data-id]');if(!b)return;if(ev.shiftKey)toggleSel(+b.dataset.id);else setSel([+b.dataset.id]);});
 document.querySelectorAll('[data-add]').forEach(b=>b.addEventListener('click',()=>{const t=state.cam.t,e=E(b.dataset.add,Math.round(t[0]),Math.round(t[1]),Math.round(t[2]),1e14);e.id=state.nid++;state.em.push(e);state.sel=e.id;state.sels=[e.id];changed();editor();}));
@@ -719,7 +1197,7 @@ $('bal').addEventListener('click',()=>{
 });
 $('balAuto').addEventListener('change',ev=>{state.autoBal=ev.target.checked;if(state.autoBal){changed();editor();}else $('balMsg').textContent='';save();});
 $('norm').addEventListener('click',()=>{normalise(state.em,state.zone);changed();editor();});
-$('preset').addEventListener('change',ev=>{if(ev.target.value==='custom')return;const s=loadPreset(ev.target.value);pushUndo();s.decks=state.decks;s.field=state.field;s.arr=state.arr;s.autoBal=state.autoBal;s.name=state.name;boot(s);save();});
+$('preset').addEventListener('change',ev=>{if(ev.target.value==='custom')return;const s=loadPreset(ev.target.value);pushUndo();s.decks=state.decks;s.field=state.field;s.arr=state.arr;s.autoBal=state.autoBal;s.bake=state.bake;s.name=state.name;boot(s);save();});
 const setView=(az,el)=>{state.cam.az=az;state.cam.el=el;state.cam.t=[0,0,0];state.cam.r=state.ext*1.9;render();save();};
 $('vSide').onclick=()=>setView(0,0);$('vTop').onclick=()=>setView(0,1.5);$('vFront').onclick=()=>setView(Math.PI/2,0);$('v34').onclick=()=>setView(.62,.38);
 
@@ -765,7 +1243,7 @@ function size(){const r=cv.getBoundingClientRect();if(!r.width||!renderer)return
 
 
 // tap a displayed number to type an exact value
-const FIXED=new Set(['ed-pit','ed-yaw','ed-ang','aN','dMin','dMax','sOff']);
+const FIXED=new Set(['bN','ed-pit','ed-yaw','ed-ang','aN','dMin','dMax','sOff']);
 function setR(id,v){const r=$(id);if(v>+r.max)r.max=v;if(v<+r.min)r.min=v;r.value=v;}
 function editNumber(out){
   const row=out.closest('.row'),r=row&&row.querySelector('input[type=range]');if(!r||row.querySelector('.num'))return;
@@ -787,11 +1265,11 @@ document.querySelectorAll('.row output:not(.ro)').forEach(o=>{o.tabIndex=0;o.tit
 function scaleLayout(k){
   const r=v=>Math.round(v*k*10)/10;
   for(const e of state.em){e.x=r(e.x);e.y=r(e.y);e.z=r(e.z);e.L=r(e.L);e.R=r(e.R);e.a=Math.max(.1,r(e.a));e.m*=k*k;}
-  const z=state.zone;for(const q of['x','y','z','w','h','d'])z[q]=r(z[q]);
+  const z=state.zone;for(const q of['x','y','z','w','h','d']){z[q]=r(z[q]);if(state.ship)state.ship[q]=r(state.ship[q]);}
   state.ext=clamp(Math.round(state.ext*k/10)*10,20,1e5);state.slice.off=Math.round(state.slice.off*k);
   if(state.probe)for(const q of['x','y','z'])state.probe[q]*=k;
   state.cam.r*=k;state.cam.t=state.cam.t.map(v=>v*k);state.decks.H=Math.max(.5,Math.round(state.decks.H*k*2)/2);state.decks.panel=Math.max(.5,Math.round(state.decks.panel*k*2)/2);
-  custom();chips();editor();zoneEd();sliceUI();deckUI();refresh(true);save();
+  custom();chips();editor();zoneEd();shipEd();sliceUI();deckUI();refresh(true);save();
 }
 $('scGo').addEventListener('click',()=>{const k=parseFloat($('scK').value);if(!(k>=.05&&k<=200)){$('scInfo').textContent='Enter a factor between 0.05 and 200.';return;}scaleLayout(k);});
 
@@ -803,12 +1281,12 @@ function toggleSel(id){const a=selIds(),i=a.indexOf(id);if(i>=0){a.splice(i,1);s
 
 // ---------- undo ----------
 const undoS=[],redoS=[];
-const snap=()=>JSON.stringify({em:state.em,zone:state.zone,sel:state.sel,sels:state.sels||[],nid:state.nid});
+const snap=()=>JSON.stringify({em:state.em,zone:state.zone,ship:state.ship||null,sel:state.sel,sels:state.sels||[],nid:state.nid});
 function pushUndo(j){j=typeof j==='string'?j:snap();if(undoS[undoS.length-1]===j)return;undoS.push(j);if(undoS.length>60)undoS.shift();redoS.length=0;}
-function restoreSnap(j){const o=JSON.parse(j);state.em=o.em;state.zone=o.zone;state.sel=o.sel;state.sels=o.sels;state.nid=o.nid;changed();editor();zoneEd();segUI();}
+function restoreSnap(j){const o=JSON.parse(j);state.em=o.em;state.zone=o.zone;state.ship=o.ship;state.sel=o.sel;state.sels=o.sels;state.nid=o.nid;changed();editor();zoneEd();shipEd();segUI();}
 function doUndo(){if(!undoS.length){hud('Nothing to undo');return;}redoS.push(snap());restoreSnap(undoS.pop());hud('Undone');}
 function doRedo(){if(!redoS.length){hud('Nothing to redo');return;}undoS.push(snap());restoreSnap(redoS.pop());hud('Redone');}
-for(const id of['editor','zoneEd'])$(id).addEventListener('pointerdown',()=>pushUndo(),true);
+for(const id of['editor','zoneEd','shipEd'])$(id).addEventListener('pointerdown',()=>pushUndo(),true);
 document.querySelectorAll('[data-add],#norm,#bal,#scGo').forEach(b=>b.addEventListener('click',()=>pushUndo(),true));
 
 // ---------- move, rotate, scale (G / R / S) ----------
@@ -943,20 +1421,22 @@ function cleanEm(o,i){
   return {id:i+1,type:TYPES.includes(o.type)?o.type:'point',x:numIn(o.x,0,-1e5,1e5),y:numIn(o.y,0,-1e5,1e5),z:numIn(o.z,0,-1e5,1e5),m,a:numIn(o.a,6,.1,1e5),L:numIn(o.L,60,.5,1e5),
     pit:numIn(o.pit,0,-90,90),yaw:numIn(o.yaw,0,-360,360),R:numIn(o.R,30,.5,1e5),w:w<-.5?-1:w>.2?0.3333333333:0};
 }
+const cleanBake=b=>{b=b&&typeof b==='object'?b:{};return {margin:numIn(b.margin,25,0,1e5),cut:numIn(b.cut,.15,0,100),n:Math.round(numIn(b.n,64,24,128))};};
 function toPattern(){
   return {app:'gravity-emitter-bench',version:1,name:($('pName').value||'').trim().slice(0,60),
     units:'metres; x runs aft to bow, y is up, z is across the beam; m is mass-energy in kg (negative repels); a is spread radius; pit and yaw are degrees; w is pressure over energy density',
     emitters:state.em.map(e=>({type:e.type,x:e.x,y:e.y,z:e.z,m:e.m,a:e.a,L:e.L,pit:e.pit,yaw:e.yaw,R:e.R,w:e.w})),
-    zone:state.zone,ext:state.ext,decks:state.decks,slice:state.slice,field:state.field,arr:state.arr,autoBal:!!state.autoBal};
+    zone:state.zone,ext:state.ext,decks:state.decks,slice:state.slice,field:state.field,arr:state.arr,autoBal:!!state.autoBal,ship:state.ship||null,bake:state.bake};
 }
 function fromPattern(p){
   if(!p||typeof p!=='object'||!Array.isArray(p.emitters)||!p.emitters.length)throw new Error('This is not a gravity bench pattern: it has no emitters.');
   const em=p.emitters.slice(0,200).map(cleanEm),z=p.zone&&typeof p.zone==='object'?p.zone:{},D=p.decks&&typeof p.decks==='object'?p.decks:{},A=p.arr&&typeof p.arr==='object'?p.arr:{},sl=p.slice&&typeof p.slice==='object'?p.slice:{},ext=numIn(p.ext,190,20,1e5);
-  const gmin=numIn(D.gmin,.7,.01,5);
+  const gmin=numIn(D.gmin,.7,.01,5),K=p.ship&&typeof p.ship==='object'?p.ship:null;
   return {em,zone:{x:numIn(z.x,0,-1e5,1e5),y:numIn(z.y,0,-1e5,1e5),z:numIn(z.z,0,-1e5,1e5),w:numIn(z.w,24,.5,1e5),h:numIn(z.h,24,.5,1e5),d:numIn(z.d,24,.5,1e5),down:DOWNS.includes(z.down)?z.down:'down'},
     ext,slice:{plane:own(PLANES,sl.plane)?sl.plane:'side',off:numIn(sl.off,0,-1e5,1e5)},
     decks:{on:D.on!==false,gmin,gmax:Math.max(gmin+.05,numIn(D.gmax,1.2,.05,10)),H:numIn(D.H,4,.5,1e4),panel:numIn(D.panel,4,.5,1e4),op:numIn(D.op,.8,.05,1)},
-    field:FIELDS.includes(p.field)?p.field:'lines',arr:{n:Math.round(numIn(A.n,8,4,16)),norm:!!A.norm,hi:!!A.hi},autoBal:!!p.autoBal,
+    field:FIELDS.includes(p.field)?p.field:'lines',arr:{n:Math.round(numIn(A.n,8,4,16)),norm:!!A.norm,hi:!!A.hi},autoBal:!!p.autoBal,bake:cleanBake(p.bake),
+    ship:K&&{x:numIn(K.x,0,-1e5,1e5),y:numIn(K.y,0,-1e5,1e5),z:numIn(K.z,0,-1e5,1e5),w:numIn(K.w,100,1,1e5),h:numIn(K.h,40,1,1e5),d:numIn(K.d,40,1,1e5)},
     cam:{az:.62,el:.38,r:ext*1.9,t:[0,0,0]},preset:'custom',sel:em[0].id,sels:[em[0].id],probe:null,nid:em.length+1,name:typeof p.name==='string'?p.name.slice(0,60):''};
 }
 const b64e=s=>{const b=new TextEncoder().encode(s);let t='';for(let i=0;i<b.length;i++)t+=String.fromCharCode(b[i]);return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
@@ -964,7 +1444,7 @@ const b64d=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');const t=atob(s),b=new Uin
 function shareCode(){
   const r=v=>+(+v).toFixed(2),z=state.zone,D=state.decks;
   return 'GEB1:'+b64e(JSON.stringify({n:($('pName').value||'').trim().slice(0,60),e:state.em.map(e=>[TYPES.indexOf(e.type),r(e.x),r(e.y),r(e.z),+e.m.toPrecision(6),r(e.a),r(e.L),r(e.pit),r(e.yaw),r(e.R),WS.indexOf(e.w)<0?0:WS.indexOf(e.w)]),
-    z:[r(z.x),r(z.y),r(z.z),r(z.w),r(z.h),r(z.d),DOWNS.indexOf(z.down)],x:state.ext,d:[D.on?1:0,D.gmin,D.gmax,D.H,D.panel]}));
+    z:[r(z.x),r(z.y),r(z.z),r(z.w),r(z.h),r(z.d),DOWNS.indexOf(z.down)],x:state.ext,d:[D.on?1:0,D.gmin,D.gmax,D.H,D.panel],s:state.ship?['x','y','z','w','h','d'].map(k=>r(state.ship[k])):undefined}));
 }
 function fromShare(code){
   code=String(code);let o=null;
@@ -973,7 +1453,7 @@ function fromShare(code){
   if(!o||!Array.isArray(o.e))throw new Error('The share code is damaged or incomplete. Copy it again in full.');
   const z=Array.isArray(o.z)?o.z:[],d=Array.isArray(o.d)?o.d:[];
   return fromPattern({name:o.n,emitters:o.e.map(a=>Array.isArray(a)?{type:TYPES[a[0]],x:a[1],y:a[2],z:a[3],m:a[4],a:a[5],L:a[6],pit:a[7],yaw:a[8],R:a[9],w:WS[a[10]]}:{}),
-    zone:{x:z[0],y:z[1],z:z[2],w:z[3],h:z[4],d:z[5],down:DOWNS[z[6]]},ext:o.x,decks:{on:d[0]!==0,gmin:d[1],gmax:d[2],H:d[3],panel:d[4]},field:state.field,arr:state.arr});
+    zone:{x:z[0],y:z[1],z:z[2],w:z[3],h:z[4],d:z[5],down:DOWNS[z[6]]},ext:o.x,decks:{on:d[0]!==0,gmin:d[1],gmax:d[2],H:d[3],panel:d[4]},field:state.field,arr:state.arr,bake:state.bake,ship:Array.isArray(o.s)?{x:o.s[0],y:o.s[1],z:o.s[2],w:o.s[3],h:o.s[4],d:o.s[5]}:null});
 }
 function loadPattern(s,how){pushUndo();boot(s);save();$('pMsg').textContent='Loaded '+(s.name?'\u201c'+s.name+'\u201d':'the pattern')+' from '+how+': '+s.em.length+' emitter'+(s.em.length>1?'s':'')+'.';}
 $('pName').addEventListener('input',ev=>{state.name=ev.target.value.slice(0,60);save();});
@@ -1054,7 +1534,33 @@ $('exp').addEventListener('click',()=>{
   saveFile(fileStem()+'-model.zip',blob,t=>{$('expMsg').textContent=t;},state.em.length+' emitters, '+r.decks+' labelled deck levels'+(r.lines?', field lines':'')+(r.arrows?', '+r.arrows+' arrows':'')+' ('+(blob.size/1048576).toFixed(1)+' MB)');
 });
 
-// ---------- export: Godot 4 gravity volumes ----------
+// ---------- export: baked gravity grid for Godot 4 ----------
+function b64bytes(b){let t='';for(let i=0;i<b.length;i+=0x6000)t+=btoa(String.fromCharCode.apply(null,b.subarray(i,i+0x6000)));return t;} // 0x6000 is a multiple of 3, so the pieces join
+function buildBake(){
+  const o=state.bake,ship=shipOf(),z=state.zone,SS=buildSamples(state.em),B=bakeGrid(SS,ship,{margin:o.margin,cut:o.cut,n:o.n,fade:2}),err=[gridError(B,SS,z),gridError(B,SS,ship)];
+  const f=v=>String(+(+v).toFixed(5)),v3=(a,b,c)=>'Vector3('+f(a)+', '+f(b)+', '+f(c)+')',src=id=>$(id).textContent.replace(/^\n/,'');
+  const stem=fileStem().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').replace(/_gravity$/,'')||'ship',ext=B.size.map(n=>(n-1)*B.step),mid=B.origin.map((v,i)=>v+ext[i]/2),res='ship_gravity/'+stem+'_gravity';
+  const tres='[gd_resource type="Resource" script_class="GravityGrid" load_steps=2 format=4]\n\n[ext_resource type="Script" path="gravity_grid.gd" id="1"]\n\n[resource]\nscript = ExtResource("1")\nsize = Vector3i('+B.size.join(', ')+')\norigin = '+v3(...B.origin)+'\nspacing = '+String(+B.step.toFixed(7))+'\ndata = PackedByteArray("'+b64bytes(new Uint8Array(B.data.buffer))+'")\n';
+  const tscn='[gd_scene load_steps=4 format=3]\n\n[ext_resource type="Script" path="ship_gravity.gd" id="1"]\n[ext_resource type="Resource" path="'+stem+'_gravity.tres" id="2"]\n\n[sub_resource type="BoxShape3D" id="Bounds"]\nsize = '+v3(...ext)+'\n\n[node name="ShipGravity" type="Area3D"]\nmonitorable = false\nscript = ExtResource("1")\ngrid = ExtResource("2")\n\n[node name="Bounds" type="CollisionShape3D" parent="."]\ntransform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, '+mid.map(f).join(', ')+')\nshape = SubResource("Bounds")\n';
+  const test='[gd_scene load_steps=6 format=3]\n\n[ext_resource type="Script" path="test_scene.gd" id="1"]\n[ext_resource type="Script" path="test_player.gd" id="2"]\n[ext_resource type="PackedScene" path="'+res+'.tscn" id="3"]\n\n[sub_resource type="CapsuleShape3D" id="Body"]\nradius = 0.35\nheight = 1.8\n\n[sub_resource type="Environment" id="Env"]\nbackground_mode = 1\nbackground_color = Color(0.03, 0.04, 0.07, 1)\nambient_light_source = 2\nambient_light_color = Color(0.7, 0.78, 0.9, 1)\nambient_light_energy = 0.6\n\n'
+    +'[node name="Test" type="Node3D"]\nscript = ExtResource("1")\nship_center = '+v3(ship.x,ship.y,ship.z)+'\nship_size = '+v3(ship.w,ship.h,ship.d)+'\ndeck_center = '+v3(z.x,z.y,z.z)+'\ndeck_size = '+v3(z.w,z.h,z.d)+'\ndeck_down = '+v3(...DOWN[z.down])+'\n\n[node name="ShipGravity" parent="." instance=ExtResource("3")]\n\n'
+    +'[node name="Player" type="CharacterBody3D" parent="."]\nscript = ExtResource("2")\n\n[node name="Shape" type="CollisionShape3D" parent="Player"]\nshape = SubResource("Body")\n\n[node name="Camera" type="Camera3D" parent="Player"]\ntransform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 0)\nfov = 80.0\nfar = '+f(Math.max(1000,4*Math.max(...ext)))+'\n\n'
+    +'[node name="Arrows" type="MultiMeshInstance3D" parent="."]\n\n[node name="Light" type="DirectionalLight3D" parent="."]\ntransform = Transform3D(0.8, -0.36, 0.48, 0, 0.8, 0.6, -0.6, -0.48, 0.64, 0, 0, 0)\n\n[node name="Environment" type="WorldEnvironment" parent="."]\nenvironment = SubResource("Env")\n\n'
+    +'[node name="Hud" type="CanvasLayer" parent="."]\n\n[node name="Label" type="Label" parent="Hud"]\noffset_left = 16.0\noffset_top = 12.0\n';
+  const project='config_version=5\n\n[application]\n\nconfig/name="Ship gravity test ('+stem+')"\nrun/main_scene="res://test_scene.tscn"\nconfig/features=PackedStringArray("4.7")\n\n[display]\n\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\nwindow/stretch/mode="canvas_items"\n\n[physics]\n\n3d/physics_engine="Jolt Physics"\n3d/default_gravity=0.0\n';
+  const sum='Ship box '+ship.w+' x '+ship.h+' x '+ship.d+' m. Grid '+B.size.join(' x ')+' points, '+B.step.toFixed(2)+' m apart. It reaches at most '+o.margin+' m outside the\nship and is trimmed from the outside where gravity is under '+o.cut+' g.';
+  return {B,err,stem,files:[['project.godot',project],['test_scene.tscn',test],['test_scene.gd',src('gdTest')],['test_player.gd',src('gdPlayer')],['README.txt',src('gdReadme').replace('{{SUMMARY}}',sum).replace(/\{\{STEM\}\}/g,stem)],
+    ['ship_gravity/gravity_grid.gd',src('gdGrid')],['ship_gravity/ship_gravity.gd',src('gdShip')],[res+'.tres',tres],[res+'.tscn',tscn]]};
+}
+$('bExp').addEventListener('click',()=>{
+  $('bMsg').textContent='Baking the grid…';$('bExp').disabled=true;
+  setTimeout(()=>{try{
+    const r=buildBake(),e=r.err,blob=zipStore(r.files.map(q=>[r.stem+'_gravity_test/'+q[0],q[1]])),n=v=>v<.001?'0.001':v.toFixed(3);
+    saveFile(r.stem+'-godot-baked.zip',blob,t=>{$('bMsg').textContent=t;},r.B.size.join(' × ')+' points, '+(blob.size/1048576).toFixed(1)+' MB. Compared with the simulator it is within '+n(e[0])+' g on the decks (green box) and within '+n(e[1])+' g at the worst spot in the ship.'+(e[0]>.03?' More grid points will bring it closer.':''));
+  }catch(err){$('bMsg').textContent='The grid could not be baked: '+err.message;}$('bExp').disabled=false;},30);
+});
+
+// ---------- export: Godot 4 gravity volumes (older, stepped) ----------
 function buildGodot(n){
   const f=v=>String(+(+v).toFixed(4)),ext=state.ext,c=ext/n,S5=buildSamples(state.em);
   const src=['extends Node3D',
@@ -1102,9 +1608,9 @@ $('gExp').addEventListener('click',()=>{
 let saveT=0;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{try{localStorage.setItem('gravbench3d.v1',JSON.stringify(state));}catch(e){}},300);}
 function boot(s){
-  state=s;state.sels=Array.isArray(state.sels)?state.sels:(state.sel!=null?[state.sel]:[]);$('pName').value=typeof state.name==='string'?state.name:'';state.field=state.field||'lines';state.arr=state.arr||{n:8,norm:false};state.decks=state.decks||{on:true,gmin:.7,gmax:1.2,H:4,panel:4};$('preset').value=state.preset;
+  state=s;state.sels=Array.isArray(state.sels)?state.sels:(state.sel!=null?[state.sel]:[]);$('pName').value=typeof state.name==='string'?state.name:'';state.field=state.field||'lines';state.arr=state.arr||{n:8,norm:false};state.decks=state.decks||{on:true,gmin:.7,gmax:1.2,H:4,panel:4};$('preset').value=state.preset;state.bake=cleanBake(state.bake);state.ship=state.ship||null;
   $('presetNote').innerHTML=PRESETS[state.preset]?PRESETS[state.preset].note:'<b>Your own layout.</b> Pick a preset to start over.';
-  $('balAuto').checked=!!state.autoBal;$('balMsg').textContent='';chips();editor();zoneEd();segUI();sliceUI();fieldUI();deckUI();size();refresh(true);
+  $('balAuto').checked=!!state.autoBal;$('balMsg').textContent='';chips();editor();zoneEd();shipEd();segUI();sliceUI();fieldUI();deckUI();size();refresh(true);
 }
 function start(d){
   if(!window.THREE){document.querySelector('.stage').innerHTML='<p class="hint" style="padding:20px">The 3D library did not load. Check the connection and reload.</p>';return;}
