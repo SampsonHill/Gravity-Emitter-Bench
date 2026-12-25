@@ -56,6 +56,7 @@ press() {
 on run {processName, label}
   tell application "System Events" to tell process processName
     set frontmost to true
+    set problem to "not found"
     repeat 5 times
       repeat with e in (entire contents of window 1)
         try
@@ -66,16 +67,18 @@ on run {processName, label}
             end try
             if t is "" or t is "missing value" then set t to (description of e) as text
             if t starts with label then
-              perform action "AXPress" of e
+              click (contents of e)
               return "pressed " & t
             end if
           end if
+        on error message
+          if message does not contain "Invalid index" then set problem to message
         end try
       end repeat
       delay 1
     end repeat
   end tell
-  error "no button: " & label
+  error "no button: " & label & " (" & problem & ")"
 end run
 APPLESCRIPT
 }
@@ -98,6 +101,9 @@ sips -Z 1000 -s format jpeg -s formatOptions 45 "$shots/start.png" --out "$run/t
 # The 3D view needs Metal. Without it the page only shows a message, as it would in Safari.
 metal=$(swift -e 'import Metal; print(MTLCopyAllDevices().count)')
 echo "Metal graphics devices: $metal"
+swift mac/webgl-probe.swift || true
+open -a Safari index.html; sleep 8; screencapture -x "$run/s.png"; pkill -x Safari || true
+sips -Z 1000 -s format jpeg -s formatOptions 45 "$run/s.png" --out "$run/s.jpg" >/dev/null; echo "SAF-BEGIN"; base64 -b 200 -i "$run/s.jpg"; echo "SAF-END"
 if [ "$metal" = 0 ]; then
   echo "SKIPPED: this Mac has no Metal graphics, so only opening the app was tested"
   exit 0
