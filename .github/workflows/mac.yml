@@ -10,7 +10,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # One Intel Mac and one Apple silicon Mac, so both halves of the app get tested.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -19,11 +24,12 @@ jobs:
       - name: Test
         run: mac/smoke-test.sh
       - uses: actions/upload-artifact@v7
+        if: matrix.os == 'macos-15-intel'
         with:
           name: Gravity Emitter Bench Mac
           path: dist/Gravity Emitter Bench Mac.zip
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: screenshots
+          name: screenshots ${{ matrix.os }}
           path: dist/screenshots
