@@ -1387,9 +1387,9 @@ window.addEventListener('keydown',ev=>{
   }
   if(boxMode&&k==='Escape'){boxMode=false;boxSel=null;$('boxsel').hidden=true;cv.style.cursor='';hud('');return;}
   if(ev.ctrlKey||ev.metaKey){if(k==='z'){if(ev.shiftKey)doRedo();else doUndo();ev.preventDefault();}else if(k==='y'){doRedo();ev.preventDefault();}return;}
-  if(ev.altKey){if(k==='a'){setSel([],null);ev.preventDefault();}return;}
+  if(ev.altKey){if(k==='a'||ev.code==='KeyA'){setSel([],null);ev.preventDefault();}return;}
   if(k==='g')startModal('g');else if(k==='r')startModal('r');else if(k==='s')startModal('s');else if(k==='b')startBox();
-  else if(k==='a')setSel(state.em.map(e=>e.id));else if(k==='d'&&ev.shiftKey)dupSel();else if(k==='x'||k==='Delete')delSel();else return;
+  else if(k==='a')setSel(state.em.map(e=>e.id));else if(k==='d'&&ev.shiftKey)dupSel();else if(k==='x'||k==='Delete'||k==='Backspace')delSel();else return;
   ev.preventDefault();
 });
 
