@@ -49,26 +49,30 @@ start() {
   fail "no window opened"
 }
 
-# Presses the web page button whose label starts with $1.
+# Presses the web page button whose label starts with $1. It tries a few times, because
+# macOS fills in the page's list of controls only after something first asks for it.
 press() {
   osascript - "$process" "$1" <<'APPLESCRIPT'
 on run {processName, label}
   tell application "System Events" to tell process processName
     set frontmost to true
-    repeat with e in (entire contents of window 1)
-      try
-        if role of e is "AXButton" then
-          set t to ""
-          try
-            set t to (title of e) as text
-          end try
-          if t is "" or t is "missing value" then set t to (description of e) as text
-          if t starts with label then
-            perform action "AXPress" of e
-            return "pressed " & t
+    repeat 5 times
+      repeat with e in (entire contents of window 1)
+        try
+          if role of e is "AXButton" then
+            set t to ""
+            try
+              set t to (title of e) as text
+            end try
+            if t is "" or t is "missing value" then set t to (description of e) as text
+            if t starts with label then
+              perform action "AXPress" of e
+              return "pressed " & t
+            end if
           end if
-        end if
-      end try
+        end try
+      end repeat
+      delay 1
     end repeat
   end tell
   error "no button: " & label
