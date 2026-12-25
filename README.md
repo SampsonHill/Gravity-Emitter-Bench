@@ -2,7 +2,15 @@
 
 A simulator for designing spaceships around artificial gravity fields. Place emitters of positive or negative mass-energy, see the field they make, and get decks placed wherever gravity is livable.
 
-## Run it
+## Download
+
+| For | Click to download | Then |
+| --- | --- | --- |
+| **Windows 10 or 11** | **[3D simulator for Windows](https://github.com/SampsonHill/Gravity-Emitter-Bench/raw/main/releases/Gravity%20Emitter%20Bench%20Windows.zip)** | Unzip it and run `GravityEmitterBench.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**. The program is not code-signed. |
+| **Mac, Linux or any computer** | **[3D simulator as a web page](https://github.com/SampsonHill/Gravity-Emitter-Bench/raw/main/releases/Gravity%20Emitter%20Bench%20Web%20Page.zip)** | Unzip it and open `Gravity emitter bench 3D.html` in a browser. It works offline. |
+| **Blender 4.2 or later** | **[Blender add-on](https://github.com/SampsonHill/Gravity-Emitter-Bench/raw/main/releases/gravity_emitter_bench-1.0.0.zip)** | Keep it zipped. In Blender, open **Edit > Preferences > Get Extensions**, and choose **Install from Disk** in the menu at the top right. |
+
+## Run it from the source
 
 Open `index.html` in a browser. There is nothing to install or build.
 
