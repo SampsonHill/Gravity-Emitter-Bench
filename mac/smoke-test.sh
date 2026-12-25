@@ -94,6 +94,15 @@ share_code() {
 start
 screencapture -x "$shots/start.png"
 sips -Z 1000 -s format jpeg -s formatOptions 45 "$shots/start.png" --out "$run/t.jpg" >/dev/null; echo "SHOT-BEGIN"; base64 -b 200 -i "$run/t.jpg"; echo "SHOT-END"
+
+# The 3D view needs Metal. Without it the page only shows a message, as it would in Safari.
+metal=$(swift -e 'import Metal; print(MTLCopyAllDevices().count)')
+echo "Metal graphics devices: $metal"
+if [ "$metal" = 0 ]; then
+  echo "SKIPPED: this Mac has no Metal graphics, so only opening the app was tested"
+  exit 0
+fi
+
 first=$(share_code)
 [[ "$first" == GEB1:* ]] || fail "no share code on the clipboard: '$first'"
 echo "ok: share code copied"
