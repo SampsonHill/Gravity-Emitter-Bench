@@ -16,7 +16,27 @@ app="$run/Gravity Emitter Bench Mac/Gravity Emitter Bench.app"
 codesign --verify --strict "$app"
 lipo "$app/Contents/MacOS/$process" -verify_arch arm64 x86_64
 
-fail() { echo "FAIL: $1"; exit 1; }
+# Lists what the accessibility system can see in the window, to explain a failure.
+describe() {
+  osascript - "$process" <<'APPLESCRIPT' || true
+on run {processName}
+  set out to ""
+  tell application "System Events" to tell process processName
+    set found to entire contents of window 1
+    set out to "elements: " & (count of found) & linefeed
+    repeat with e in found
+      try
+        set r to role of e
+        if r is in {"AXButton", "AXWebArea", "AXHeading"} then set out to out & r & " | " & (title of e as text) & " | " & (description of e as text) & linefeed
+      end try
+    end repeat
+  end tell
+  return out
+end run
+APPLESCRIPT
+}
+
+fail() { echo "FAIL: $1"; describe | head -80; exit 1; }
 
 start() {
   open "$app"
@@ -60,7 +80,7 @@ keys() { osascript -e "tell application \"System Events\" to $1"; sleep 1; }
 
 share_code() {
   printf '' | pbcopy
-  press "Copy share code" >&2
+  press "Copy share code" >&2 || fail "cannot press Copy share code" >&2
   sleep 2
   # Where the page may not write to the clipboard it selects the code for copying by hand.
   if [ -z "$(pbpaste)" ]; then echo "(copied with Cmd+C)" >&2; keys 'keystroke "c" using command down'; fi
@@ -69,6 +89,7 @@ share_code() {
 
 start
 screencapture -x "$shots/start.png"
+sips -Z 1000 -s format jpeg -s formatOptions 45 "$shots/start.png" --out "$run/t.jpg" >/dev/null; echo "SHOT-BEGIN"; base64 -b 200 -i "$run/t.jpg"; echo "SHOT-END"
 first=$(share_code)
 [[ "$first" == GEB1:* ]] || fail "no share code on the clipboard: '$first'"
 echo "ok: share code copied"
