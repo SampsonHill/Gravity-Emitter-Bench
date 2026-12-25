@@ -1,10 +1,14 @@
 name: Probe
 on:
   push:
-    paths: ["probe/**"]
+    paths: ["probe/**", .github/workflows/probe.yml]
 jobs:
   probe:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
