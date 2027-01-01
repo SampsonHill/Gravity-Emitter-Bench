@@ -51,7 +51,7 @@ GitHub builds and tests the app on Macs each time `index.html`, `lib/` or `mac/`
 - Set the ship's length, height and width first. The grid covers that box plus up to 25 m around it.
 - The outer edge is trimmed from the outside in, up to where gravity reaches 0.15 g, and fades to zero there. Weak spots inside the ship, or enclosed by stronger gravity, stay in. Both limits can be changed.
 - One strength value from 0 to 1 scales the whole field for off, charging up and on.
-- **Download it with hallways and stairs** also lays rooms, hallways, ramps and staircases along the auto deck levels inside the ship box. In the Godot editor you drag a hallway's points and its floor, walls and ceiling follow, staying square to the gravity. Rooms have their size and doors in the Inspector.
+- **Download it with hallways and stairs** also fills the ship box with rooms, hallways, ramps and staircases wherever gravity is livable. Purple floors mark hallways where down changes direction, and **N** in the scene jumps from one such place to the next. In the Godot editor you drag a hallway's points and its floor, walls and ceiling follow, staying square to the gravity. Rooms have their size and doors in the Inspector.
 - The test player turns only as you turn it in the air, with roll on Q and E or LB and RB. Landing more than 20° from upright sideways, or 45° front to back, is a fall. It has first and third person views.
 
 ## License

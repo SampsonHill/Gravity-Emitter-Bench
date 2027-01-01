@@ -1590,6 +1590,9 @@ func _build() -> void:
 		lamp.position.y = tall * 0.75
 		lamp.omni_range = maxf(size.x, size.z) * 1.3
 		lamp.light_energy = 0.9
+		lamp.distance_fade_enabled = true    # big ships have hundreds of rooms
+		lamp.distance_fade_begin = 30.0
+		lamp.distance_fade_length = 10.0
 		get_node("_built").add_child(lamp)
 
 
@@ -1607,6 +1610,62 @@ func _piece(shell: Shell, foot: Vector3, along: Vector3, from: float, to: float,
 	if to - from > 0.001 and high - low > 0.001:
 		shell.panel(Shell.WALL, foot + along * from + Vector3.UP * low, foot + along * to + Vector3.UP * low,
 				foot + along * to + Vector3.UP * high, foot + along * from + Vector3.UP * high)
+</script>
+<script type="text/plain" id="gdTransitions">
+extends Node3D
+## The places where "down" changes direction: a marker for each, in front of a hallway that bends with the pull,
+## a spot where it flips over, or a region that no hallway reaches. N puts the player at the next one, Shift+N at
+## the last one. Add a Marker3D here for a place of your own: its y is up and the player looks along its -z.
+
+@export var player: NodePath = ^"../Player"
+
+var _at := -1
+var _label: Label
+
+
+func _ready() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_label = Label.new()
+	_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	_label.position.y -= 70.0        # clear of keys shown along the bottom
+	_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	_label.add_theme_constant_override("outline_size", 6)
+	layer.add_child(_label)
+	var count := find_children("*", "Marker3D", false).size()
+	_label.visible = count > 0
+	_label.text = "N next place where down changes (%d)   Shift+N the one before   Purple floor: down turns along here" % count
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key and key.pressed and not key.echo and key.physical_keycode == KEY_N:
+		go(-1 if key.shift_pressed else 1)
+
+
+## Moves the player on by this many markers.
+func go(by: int) -> void:
+	var places := find_children("*", "Marker3D", false)
+	var walker := get_node_or_null(player)
+	if places.is_empty() or walker == null:
+		return
+	_at = posmod(maxi(_at, 0) + by if _at >= 0 or by < 0 else 0, places.size())
+	var place: Marker3D = places[_at]
+	walker.respawn()
+	walker.global_transform = place.global_transform.orthonormalized()
+	walker.reset_physics_interpolation()
+	_label.text = "%s (%d of %d)   %s   N next   Shift+N back" % [place.name, _at + 1, places.size(), _about(place)]
+
+
+func _about(place: Marker3D) -> String:
+	var turn: int = place.get_meta("turn", 0)
+	if place.name.begins_with("Flip"):
+		return "down turns right over: take the stairs ahead to the middle, float across, and land the other way up"
+	if place.name.begins_with("Region"):
+		return "a separate region, its floor tilted %d° from the start" % turn
+	return "down swings %d° along the hallway ahead" % turn
 </script>
 <script type="text/plain" id="gdHallway">
 @tool
@@ -1697,9 +1756,10 @@ func _up_at(point: Vector3) -> Vector3:
 func _door_near(point: Vector3) -> Variant:
 	var best: Variant = null
 	var reach := JOIN
+	var here := transform * point
 	if get_parent():
 		for room in get_parent().get_children():
-			if room is Room:
+			if room is Room and room.position.distance_to(here) < room.size.length() + JOIN:
 				for door: Transform3D in room.doors():
 					var there: Transform3D = transform.affine_inverse() * door
 					if there.origin.distance_to(point) < reach:
@@ -1799,6 +1859,13 @@ The hull here is only a box with the size you typed in the bench. Every figure f
 player is in the Inspector: open player/player.tscn and select Player.
 
 {{HALLWAYS
+WHERE DOWN CHANGES
+Rooms and hallways fill the ship wherever gravity is livable. A purple floor means that
+down swings more than 12 degrees along that hallway. Press N to jump to the next such place
+and Shift+N to go back. Flip: two half rooms face each other with their floors turned
+opposite ways, and you float across the middle. Region: a part no hallway could reach.
+The places are the markers under Transitions; move them or add your own.
+
 CHANGE THE HALLWAYS
 Open hallway_scene.tscn. Everything is under the Interior node.
 - Hallway, ramp or stairs: select it and drag its points in the 3D view. The floor, walls
@@ -2256,74 +2323,161 @@ function gridError(B,S,ship){ // furthest the baked grid gets from the exact fie
     e=Math.max(e,Math.hypot(b[0]-g[0],b[1]-g[1],b[2]-g[2])/G0);}
   return e;
 }
-function planInterior(S,ems,ship,D,z,o){ // tries a few places to start from when the first leaves little room
-  let best=null;const tried=[];
-  for(let n=0;n<7&&(!best||best.rooms.length<12);n++){const P=layRooms(S,ems,ship,D,z,o,tried);if(!P)break;if(!best||P.rooms.length>best.rooms.length)best=P;}
-  return best||{rooms:[],halls:[],stairs:0,levels:0};
+function fieldGrid(S,ems,ship){ // gravity, potential and distance to the nearest emitter on a grid over the ship, because laying rooms looks them up millions of times
+  const d=[ship.w,ship.h,ship.d],step=Math.max(1.5,Math.cbrt(d[0]*d[1]*d[2]/60000)),n=d.map(v=>Math.ceil(v/step)+1),o=[ship.x-d[0]/2,ship.y-d[1]/2,ship.z-d[2]/2],N=n[0]*n[1]*n[2],V=new Float64Array(N*5),rods=ems.flatMap(e=>elemPoints(e,2,160,1));
+  for(let k=0,q=0;k<n[2];k++)for(let j=0;j<n[1];j++)for(let i=0;i<n[0];i++,q+=5){const x=o[0]+i*step,y=o[1]+j*step,z=o[2]+k*step,g=fieldAt(S,x,y,z);V[q]=g[0];V[q+1]=g[1];V[q+2]=g[2];V[q+3]=potAt(S,x,y,z);
+    let m=1e9;for(const r of rods){const a=(x-r[0])**2+(y-r[1])**2+(z-r[2])**2;if(a<m)m=a;}V[q+4]=Math.sqrt(m);}
+  const X=5,Y=5*n[0],Z=5*n[0]*n[1],cl=(v,m)=>v<0?0:v>m?m:v;
+  return p=>{const u=cl((p[0]-o[0])/step,n[0]-1.001),v=cl((p[1]-o[1])/step,n[1]-1.001),w=cl((p[2]-o[2])/step,n[2]-1.001),i=u|0,j=v|0,k=w|0,a=u-i,b=v-j,c=w-k,q=i*X+j*Y+k*Z,r=[0,0,0,0,0];
+    const w0=(1-a)*(1-b)*(1-c),w1=a*(1-b)*(1-c),w2=(1-a)*b*(1-c),w3=a*b*(1-c),w4=(1-a)*(1-b)*c,w5=a*(1-b)*c,w6=(1-a)*b*c,w7=a*b*c;
+    for(let t=0;t<5;t++)r[t]=w0*V[q+t]+w1*V[q+X+t]+w2*V[q+Y+t]+w3*V[q+X+Y+t]+w4*V[q+Z+t]+w5*V[q+X+Z+t]+w6*V[q+Y+Z+t]+w7*V[q+X+Y+Z+t];return r;};
 }
-function layRooms(S,ems,ship,D,z,o,tried){ // rooms on the decks, joined by hallways that follow them and by stairs between levels
+function planInterior(S,ems,ship,D,z,o){ // fills the livable gravity with rooms, joins them with hallways and stairs, and carries hallways on through the places where down turns
   D={gmin:D.gmin*.8,gmax:D.gmax*1.15,H:D.H}; // a little slack past the auto deck limits joins up patches that would be cut off
   const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],add=(a,b,k)=>[a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],len=a=>Math.hypot(a[0],a[1],a[2]),unit=a=>{const l=len(a)||1;return [a[0]/l,a[1]/l,a[2]/l];},
-    cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],flat=(v,n)=>unit(add(v,n,-dot(v,n)));
-  const size=8,tall=Math.min(3.2,D.H-.5),door=[2.4,Math.min(2.6,tall-.2)],run=Math.max(9,Math.ceil(D.H/.55)),pitch=[size+run,size+5],c=[ship.x,ship.y,ship.z],half=[ship.w/2,ship.h/2,ship.d/2];
-  const pull=p=>{const g=fieldAt(S,p[0],p[1],p[2]);return [g[0],g[1],g[2]];},up=p=>unit(pull(p).map(v=>-v)),pot=p=>potAt(S,p[0],p[1],p[2]);
-  const rods=ems.flatMap(e=>elemPoints(e,2,160,.5)),clear=(p,r)=>p.every((v,i)=>Math.abs(v-c[i])<half[i]-r)&&rods.every(q=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])>r+1.5),live=p=>{const m=len(pull(p))/G0;return m>=D.gmin&&m<=D.gmax;};
-  const onto=(p,L)=>{for(let i=0;i<6;i++){const g=pull(p),m=dot(g,g);if(!m)return p;p=add(p,g,(pot(p)-L)/m);}return p;}; // along the pull to the deck with potential L (g = -grad of the potential)
-  const walk=(p,d,L,far)=>{const out=[p],n=Math.ceil(far);for(let i=0;i<n;i++){const u=up(p);d=flat(d,u);p=onto(add(p,d,far/n),L);if(!live(p))return null;out.push(p);}return {path:out,end:p,dir:flat(d,up(p))};};
-  // start at the deck box if it is livable and clear, otherwise at the nearest place that is
-  let start=null,bd=Infinity;const fr=v=>v-Math.floor(v),mid=[z.x,z.y,z.z];
-  for(let i=0;i<=6000;i++){const p=i?[c[0]+ship.w*(fr(i*.8191725134)-.5),c[1]+ship.h*(fr(i*.6710436067)-.5),c[2]+ship.d*(fr(i*.5497004779)-.5)]:mid,d=len(sub(p,mid));if(d<bd&&live(p)&&tried.every(q=>len(sub(p,q))>12)&&clear(add(p,up(p),tall/2),size*.6)){bd=d;start=p;}if(i===0&&start)break;}
-  if(!start)return null;tried.push(start);
+    cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],flat=(v,n)=>unit(add(v,n,-dot(v,n))),angle=(a,b)=>Math.acos(clamp(dot(a,b),-1,1))*180/Math.PI;
+  const F=fieldGrid(S,ems,ship),c=[ship.x,ship.y,ship.z],half=[ship.w/2,ship.h/2,ship.d/2],tall=Math.min(3.2,D.H-.5),door=[2.4,Math.min(2.6,tall-.2)],BIG=8,SMALL=5,steep=.56,run=Math.max(9,Math.ceil(D.H/steep));
+  const pull=p=>{const r=F(p);return [r[0],r[1],r[2]];},up=p=>{const r=F(p);return unit([-r[0],-r[1],-r[2]]);},grav=p=>{const r=F(p);return Math.hypot(r[0],r[1],r[2])/G0;},pot=p=>F(p)[3];
+  const inside=(p,r)=>Math.abs(p[0]-c[0])<half[0]-r&&Math.abs(p[1]-c[1])<half[1]-r&&Math.abs(p[2]-c[2])<half[2]-r,clear=(p,r)=>inside(p,r)&&F(p)[4]>r+1.5,live=p=>{const m=grav(p);return m>=D.gmin&&m<=D.gmax;};
+  const onto=(p,L)=>{for(let i=0;i<6;i++){const r=F(p),m=r[0]*r[0]+r[1]*r[1]+r[2]*r[2];if(m<.01)return p;let s=(r[3]-L)/m,l=Math.abs(s)*Math.sqrt(m);if(l>4)s*=4/l;p=add(p,r,s);if(l<.01)break;}return p;}; // along the pull to the deck with potential L (g = -grad of the potential)
+  // rooms and hallways already laid, in a coarse lookup so new ones can keep clear of them
+  let uid=0;const rooms=[],halls=[],cell=12,key=(x,y,w)=>x+','+y+','+w,RM=new Map(),HM=new Map(),at=p=>p.map(v=>Math.floor(v/cell));
+  const near=(M,p)=>{const a=at(p),out=[];for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)for(let k=-1;k<=1;k++){const l=M.get(key(a[0]+i,a[1]+j,a[2]+k));if(l)for(const q of l)out.push(q);}return out;},file=(M,p,v)=>{const k=key(...at(p));if(!M.has(k))M.set(k,[]);M.get(k).push(v);};
+  const inBox=(r,p,m,v)=>{const d=sub(p,r.p),h=dot(d,r.f.u);return Math.abs(dot(d,r.f.x))<r.size/2+m&&Math.abs(dot(d,r.f.z))<r.size/2+m&&h>-v&&h<r.tall+v;};
   // the ship axis that lies flattest on the decks gives the rooms their heading
-  const u0=up(start),ax=[[1,0,0],[0,0,1],[0,1,0]].reduce((a,b)=>Math.abs(dot(u0,b))<Math.abs(dot(u0,a))-.3?b:a);
-  const LV=deckLevels(S,D,start,2*Math.max(...half)).sort((a,b)=>a-b),L0=pot(start);let k0=0;LV.forEach((L,i)=>{if(Math.abs(L-L0)<Math.abs(LV[k0]-L0))k0=i;});
-  const rooms=[],halls=[],frame=p=>{const u=up(p);if(Math.abs(dot(u,ax))>.93)return null;const x=flat(ax,u);return {u,x,z:cross(x,u)};};
-  const fits=p=>{const f=frame(p);if(!f)return false;
-    for(const a of[-1,0,1])for(const b of[-1,0,1])for(const h of[.2,tall]){const q=add(add(add(p,f.x,a*size/2),f.z,b*size/2),f.u,h);if(!clear(q,.8)||!live(q)&&!(h===tall&&len(pull(q))/G0>.5*D.gmin))return false;}
-    return rooms.every(r=>{const d=sub(r.p,p),h=Math.abs(dot(d,f.u));return Math.abs(dot(d,f.x))>size+1.5||Math.abs(dot(d,f.z))>size+1.5||h>tall+.3;});};
-  const inRoom=(p,skip)=>rooms.some(r=>{if(skip.includes(r))return false;const d=sub(p,r.p),h=dot(d,r.f.u);return Math.abs(dot(d,r.f.x))<size/2+1.5&&Math.abs(dot(d,r.f.z))<size/2+1.5&&h>-door[1]-.2&&h<tall+.2;});
-  const put=(p,i,j,k)=>{const r={p,i,j,k,f:frame(p),doors:{}};rooms.push(r);return r;};
-  const sideOf=(r,to)=>{const d=sub(to,r.p),a=dot(d,r.f.x),b=dot(d,r.f.z);return Math.abs(a)>Math.abs(b)?(a>0?'+x':'-x'):(b>0?'+z':'-z');};
-  const axisOf=(r,s)=>s[1]==='x'?r.f.x.map(v=>s[0]==='+'?v:-v):r.f.z.map(v=>s[0]==='+'?v:-v),doorAt=(r,s)=>add(r.p,axisOf(r,s),size/2);
+  const frame=(p,u)=>{let b=null,bd=2;for(const a of[[1,0,0],[0,0,1],[0,1,0]]){const d=Math.abs(dot(u,a))-(b?-.3:0);if(d<bd){bd=Math.abs(dot(u,a));b=a;}}const x=flat(b,u);return {u,x,z:cross(x,u)};};
+  const spots=(p,f,size,h)=>{const s=[];for(const a of[-1,0,1])for(const b of[-1,0,1])for(const t of[0,.5,1])s.push(add(add(add(p,f.x,a*size/2),f.z,b*size/2),f.u,.1+t*(h-.2)));return s;};
+  const fits=(p,f,size,h,any)=>{const s=spots(p,f,size,h);
+    if(!s.every((q,i)=>clear(q,.8)&&(any||live(q)||(i%3>0&&grav(q)>.5*D.gmin))))return false;
+    const me={p,f,size,tall:h};
+    for(const r of near(RM,p))if(s.some(q=>inBox(r,q,.6,.3))||r.spots.some(q=>inBox(me,q,.6,.3)))return false;
+    return near(HM,p).every(q=>!inBox(me,q.p,1.6,1.5));};
+  const put=(p,f,size,h,i,j,k,o2)=>{const r=Object.assign({p,f,size,tall:h,i,j,k,doors:{},spots:spots(p,f,size,h),n:uid,area:uid},o2);byN[uid++]=r;rooms.push(r);file(RM,p,r);return r;};
+  const unput=r=>{r.gone=true;rooms.splice(rooms.indexOf(r),1);const l=RM.get(key(...at(r.p)));l.splice(l.indexOf(r),1);};
+  const root=r=>{while(r.area!==r.n)r=byN[r.area];return r.n;},byN=[];
+  const SIDES=['+x','-x','+z','-z'],out=(r,s)=>s[1]==='x'?r.f.x.map(v=>s[0]==='+'?v:-v):r.f.z.map(v=>s[0]==='+'?v:-v),doorAt=(r,s)=>add(r.p,out(r,s),r.size/2),faces=(r,to,least=.6)=>SIDES.filter(s=>!r.doors[s]).map(s=>[s,dot(unit(sub(to,doorAt(r,s))),out(r,s))]).filter(q=>q[1]>least).sort((a,b)=>b[1]-a[1]).map(q=>q[0]);
   const thin=pts=>{if(pts.length<3)return pts;const a=pts[0],b=pts[pts.length-1],d=unit(sub(b,a));let w=0,m=0;pts.forEach((p,i)=>{const q=sub(p,a),e=len(add(q,d,-dot(q,d)));if(e>w){w=e;m=i;}});return w<.06?[a,b]:thin(pts.slice(0,m+1)).slice(0,-1).concat(thin(pts.slice(m)));};
-  const stairSlot=(i,j,k)=>(((i+j+k)%3)+3)%3===0; // never the same slot on two neighbouring levels
-  const join=(A,B,path,stairs)=>{const s=sideOf(A,B.p),t=sideOf(B,A.p);if(A.doors[s]||B.doors[t])return false;
-    const a=doorAt(A,s),b=doorAt(B,t),da=axisOf(A,s),db=axisOf(B,t);if(dot(unit(sub(b,a)),da)<.6||dot(unit(sub(a,b)),db)<.6)return false;
-    let pts;
-    if(stairs){const p=add(a,da,1),q=add(b,db,1),r=Math.abs(dot(sub(q,p),unit(add(A.f.u,B.f.u,1)))),l=len(sub(q,p));if(r/Math.sqrt(Math.max(l*l-r*r,.01))>.75)return false;pts=[a,p,q,b];}
-    else{const m=path.filter(p=>dot(sub(p,a),da)>=0&&dot(sub(p,b),db)>=0),n=m.length-1;if(n<2)return false; // the deck's own curve, eased to meet the flat floor of each room
-      const ea=sub(a,m[0]),eb=sub(b,m[n]);pts=thin(m.map((p,i)=>add(add(p,ea,1-i/n),eb,i/n)));}
-    for(let n=0;n<pts.length-1;n++)for(let t2=0;t2<=1;t2+=.1){const p=add(pts[n],sub(pts[n+1],pts[n]),t2);if(!clear(add(p,up(p),door[1]/2),1.9)||inRoom(p,[A,B]))return false;}
-    A.doors[s]=B.doors[t]=true;halls.push({a:A,b:B,pts,stairs});return true;};
-  const first=fits(start)?put(start,0,0,k0):null;if(!first)return {rooms:[],halls:[],stairs:0,levels:0};
-  let nStairs=0;
-  for(let n=0;n<rooms.length;n++){const A=rooms[n];
-    for(const [di,dj] of[[1,0],[0,1],[-1,0],[0,-1]]){
-      const d=A.f[di?'x':'z'].map(v=>v*(di+dj)),w=walk(A.p,d,LV[A.k],pitch[di?0:1]),slot=di?Math.min(A.i,A.i+di):0;if(!w)continue;
-      const go=(k,stairs)=>{const p=k===A.k?w.end:onto(w.end,LV[k]);if(!live(p))return;
-        let B=rooms.find(r=>r.k===k&&len(sub(r.p,p))<2.5);const made=!B;
-        if(made){if(rooms.length>=o.max||!fits(p))return;B=put(p,A.i+di,A.j+dj,k);}
-        if(halls.some(h=>h.a===A&&h.b===B||h.a===B&&h.b===A))return;
-        if(join(A,B,w.path,stairs)){if(stairs)nStairs++;}else if(made)rooms.pop();};
-      if(di){ // stairs rise toward the bow from slot (i) on level k; that slot holds no hallway on either level
-        const up1=stairSlot(slot,A.j,A.k)&&A.k+1<LV.length,dn1=A.k>0&&stairSlot(slot,A.j,A.k-1);
-        if(di>0&&up1)go(A.k+1,true);else if(di<0&&dn1)go(A.k-1,true);
-        else if(!up1&&!dn1)go(A.k,false);
-      }else go(A.k,false);
-    }}
-  const used=rooms.filter(r=>Object.keys(r.doors).length);
-  return {rooms:used.length?used:[first],halls,stairs:nStairs,levels:new Set((used.length?used:[first]).map(r=>r.k)).size,low:Math.min(...rooms.map(r=>r.k)),size:[size,tall,size],door};
+  const dense=pts=>{const s=[pts[0]];for(let n=0;n<pts.length-1;n++){const d=sub(pts[n+1],pts[n]),m=Math.max(1,Math.ceil(len(d)));for(let i=1;i<=m;i++)s.push(add(pts[n],d,i/m));}return s;};
+  // in a bend the inner edge is shorter than the middle, so it climbs more steeply for the same rise
+  const lean=(q,i,v)=>{const a=q[Math.max(i-2,0)],b=q[Math.min(i+2,q.length-1)];if(len(sub(q[i],a))<.1||len(sub(b,q[i]))<.1)return 1;return Math.max(.2,1-door[0]/2*angle(flat(sub(q[i],a),v),flat(sub(b,q[i]),v))/57.3/2);};
+  // can this path be walked, and is it free? The floor follows the pull, so the pull may not swing round too fast or point along the path
+  const walkable=(A,s,B,t,pts,cut)=>{const q=dense(pts),n=q.length;let u=A.f.u;const mids=[];
+    for(let i=0;i<n;i++){const v=i===0?A.f.u:i===n-1?B.f.u:grav(q[i])<.01?u:up(q[i]),d=unit(sub(q[Math.min(i+1,n-1)],q[Math.max(i-1,0)]));
+      if(dot(u,v)<.87||Math.abs(dot(d,v))>steep*(pts.length>4?lean(q,i,v):1))return null;u=v;const m=add(q[i],v,door[1]/2);if(!clear(m,1.9))return null;mids.push(m);}
+    for(const m of mids){for(const r of near(RM,m))if(r!==A&&r!==B&&!(r.flip&&(A.flip||B.flip))&&inBox(r,m,1.6,1.5)){if(!cut||r.flip)return null;cut.rooms.add(r);}for(const h of near(HM,m))if(len(sub(h.p,m))<3.3){if(!cut||h.h.stairs&&!cut.hard||h.h.kind==='flip')return null;cut.halls.add(h.h);}}
+    for(let i=3;i<n-3;i++)if(inBox(A,mids[i],1.3,1.4)||inBox(B,mids[i],1.3,1.4))return null;
+    if(cut){if([...cut.rooms].some(r=>halls.some(h=>(h.a===r||h.b===r)&&(h.stairs&&!cut.hard||h.kind==='flip')))||cut.rooms.size>2||cut.halls.size>4)return null;
+      for(const r of cut.rooms){for(const h of halls.filter(h=>h.a===r||h.b===r))unlay(h);unput(r);}for(const h of cut.halls)if(halls.includes(h))unlay(h);}
+    return mids;};
+  const lay=(A,s,B,t,pts,kind,cut)=>{const mids=walkable(A,s,B,t,pts,cut&&{rooms:new Set(),halls:new Set(),hard:cut>1});if(!mids)return null;
+    const rise=Math.abs(dot(sub(pts[pts.length-1],pts[0]),unit(add(A.f.u,B.f.u,1)))),q=dense(pts);let turn=0;for(const p of q)if(grav(p)>.01)turn=Math.max(turn,angle(A.f.u,up(p)));
+    const h={a:A,b:B,s,t,pts,stairs:kind!=='flat'&&rise>1.2&&dot(A.f.u,B.f.u)>0,turn:Math.max(turn,angle(A.f.u,B.f.u)),kind,mids};A.doors[s]=B.doors[t]=true;halls.push(h);for(const m of mids)file(HM,m,{p:m,h});
+    const a=root(A),b=root(B);if(a!==b)byN[b].area=a;return h;};
+  const unlay=h=>{halls.splice(halls.indexOf(h),1);delete h.a.doors[h.s];delete h.b.doors[h.t];for(const m of h.mids){const l=HM.get(key(...at(m)));for(let i=l.length-1;i>=0;i--)if(l[i].h===h)l.splice(i,1);}};
+  const sort=()=>{for(const r of rooms)r.area=r.n;for(const r of rooms)if(r.twin){r.twin.area=r.n;if(r.belt)r.belt.area=r.n;}for(const h of halls){const a=root(h.a),b=root(h.b);if(a!==b)byN[b].area=a;}}; // which rooms hang together, from scratch
+  // a straight run from door to door, level for a step or two at each end. None if it would have to turn sharply at a door
+  const between=(A,s,B,t)=>{const a=doorAt(A,s),b=doorAt(B,t),l=len(sub(b,a)),e=l>6?1.5:0,p=add(a,out(A,s),e),q=add(b,out(B,t),e),d=unit(sub(q,p)),x=flat(d,A.f.u),y=flat(d,B.f.u);
+    return l<2.5||dot(x,out(A,s))<.72||dot(y,out(B,t))>-.72?null:e?[a,p,q,b]:[a,b];};
+  // the same with a sweep in it, for doors that do not face each other
+  const sweep=(A,s,B,t)=>{const a=doorAt(A,s),b=doorAt(B,t),l=len(sub(b,a));if(l<7)return null;const p=add(a,out(A,s),l*.4),q=add(b,out(B,t),l*.4),n=Math.ceil(l/1.5),c=[];
+    for(let i=0;i<=n;i++){const w=i/n,v=1-w;c.push([0,1,2].map(k=>v*v*v*a[k]+3*v*v*w*p[k]+3*v*w*w*q[k]+w*w*w*b[k]));}
+    for(let i=1;i<n;i++)if(dot(unit(sub(c[i],c[i-1])),unit(sub(c[i+1],c[i])))<.85)return null;return c;};
+  const straight=(A,B,kind,cut)=>{for(const s of faces(A,B.p,.2).slice(0,3))for(const t of faces(B,A.p,.2).slice(0,3))for(const path of[between,sweep]){const q=path(A,s,B,t),h=q&&lay(A,s,B,t,q,kind,cut);if(h)return h;}return null;};
+  // levels: potentials one deck height apart, shared by every region so that decks line up where they meet
+  const LV=new Map();let lo=0,hi=-1;
+  const plumb=p=>{const L=[];if(!live(p))return L;L.push(pot(p));for(const w of[1,-1]){let q=p;for(let k=0;k<30;k++){for(let i=0;i<4;i++)q=add(q,up(q),w*D.H*.275);if(!live(q)||!inside(q,0))break;L.push(pot(q));}}return L.sort((a,b)=>a-b);}; // a level every D.H and a bit, up and down from p
+  const levels=p=>{const L=plumb(p);for(const l of L){if(hi<lo){LV.set(0,l);lo=hi=0;continue;}const gap=grav(p)*G0*D.H*.9;if(l>LV.get(hi)+gap)LV.set(++hi,l);}for(const l of L.reverse())if(l<LV.get(lo)-grav(p)*G0*D.H*.9)LV.set(--lo,l);};
+  const levelOf=p=>{const L=pot(p);let b=lo;for(let k=lo;k<=hi;k++)if(Math.abs(LV.get(k)-L)<Math.abs(LV.get(b)-L))b=k;return b;};
+  const walk=(p,d,L,dist)=>{const path=[p],n=Math.ceil(dist);for(let i=0;i<n;i++){const u=up(p);d=flat(d,u);p=onto(add(p,d,dist/n),L);if(!live(p)||!inside(p,1))return null;path.push(p);}return {path,end:p};};
+  const slot=(i,j,k)=>(((i+j+k)%3)+3)%3===0;
+  const grow=()=>{while(rooms.length<o.max){const A=rooms.find(r=>!r.done);if(!A)break;A.done=true;if(A.flip)continue;
+    for(const [di,dj] of[[1,0],[0,1],[-1,0],[0,-1]]){const s=di?(di>0?'+x':'-x'):(dj>0?'+z':'-z');if(A.doors[s])continue;
+      let want=0;if(di){const i=Math.min(A.i,A.i+di);if(slot(i,A.j,A.k)&&di>0)want=1;else if(slot(i,A.j,A.k-1)&&di<0)want=-1;}
+      for(const step of want?[want,0]:[0]){let made=false;
+        for(const size of[BIG,SMALL]){let w=walk(A.p,out(A,s),LV.get(A.k),BIG+(di?run:5));if(!w)continue;
+          let k=A.k,p=w.end;if(step){let rise=0;for(let m=1;m<=3;m++){k=A.k+step*m;if(!LV.has(k)){rise=0;break;}p=onto(w.end,LV.get(k));rise=Math.abs(dot(sub(p,w.end),up(w.end)));if(rise>tall+.4)break;}
+            if(rise<=tall+.4||!live(p))continue;if(rise>.5*(run-2)){w=walk(A.p,out(A,s),LV.get(A.k),BIG+2+rise/.5);if(!w)continue;p=onto(w.end,LV.get(k));if(!live(p))continue;}}
+          let B=near(RM,p).filter(r=>r.k===k&&!r.flip&&dot(r.f.u,A.f.u)>.7&&len(sub(r.p,p))<(step?7:4)).sort((a,b)=>len(sub(a.p,p))-len(sub(b.p,p)))[0],fresh=!B;if(B===A)continue;
+          if(fresh){const f=frame(p,up(p));if(!fits(p,f,size,tall))continue;B=put(p,f,size,tall,A.i+di,A.j+dj,k);}
+          const t=faces(B,A.p)[0];let h=null;
+          if(t&&faces(A,B.p)[0]===s){const a=doorAt(A,s),b=doorAt(B,t);
+            if(step){const q=between(A,s,B,t);h=q&&lay(A,s,B,t,q,'stairs');}
+            else{const da=out(A,s),db=out(B,t),m=w.path.filter(q=>dot(sub(q,a),da)>=0&&dot(sub(q,b),db)>=0),n=m.length-1;
+              if(n>1){const ea=sub(a,m[0]),eb=sub(b,m[n]);h=lay(A,s,B,t,thin(m.map((q,i)=>add(add(q,ea,1-i/n),eb,i/n))),'flat');} // the deck's own curve, eased to meet the flat floor of each room
+              if(!h){const q=between(A,s,B,t);h=q&&lay(A,s,B,t,q,'flat');}}}
+          if(!h&&fresh){unput(B);continue;}
+          made=true;break;}
+        if(made)break;}
+    }}};
+  const seed=p=>{levels(p);if(hi<lo)return false;const k=levelOf(p);p=onto(p,LV.get(k));if(!live(p))return false;const f=frame(p,up(p));for(const size of[BIG,SMALL])if(fits(p,f,size,tall)){put(p,f,size,tall,0,0,k);grow();return true;}return false;};
+  // start at the deck box, then wherever livable gravity is still empty, nearest first
+  const mid=[z.x,z.y,z.z],S0=[];for(let x=-half[0]+4;x<half[0];x+=5)for(let y=-half[1]+2;y<half[1];y+=3.5)for(let w=-half[2]+4;w<half[2];w+=5){const p=[c[0]+x,c[1]+y,c[2]+w];if(live(p)&&clear(p,2.5))S0.push([len(sub(p,mid)),p]);}
+  S0.sort((a,b)=>a[0]-b[0]);if(live(mid)&&clear(mid,2.5))S0.unshift([0,mid]);
+  // first, places where down flips over, so that their stairs get the space they need. Where both downs point away from the middle: two half rooms with open tops
+  // facing each other, near enough to jump across. Where both point into the middle: two half rooms without floors, and you float through between them.
+  const flips=[];
+  const landing=(H,hue)=>{let best=null;for(let dist=9;dist<=40&&!best;dist+=1.5)for(const s of SIDES){if(H.doors[s])continue;const e=out(H,s),a=doorAt(H,s);
+      for(let k=lo;k<=hi;k++){const q=onto(add(a,e,dist+BIG/2),LV.get(k));if(!live(q))continue;const u=up(q),d=sub(q,a);if(dot(u,H.f.u)<.7||dot(unit(d),e)<.8)continue;
+        const f=frame(q,u);if(!fits(q,f,BIG,tall))continue;const R=put(q,f,BIG,tall,0,0,k),h=straight(R,H,'flip');if(h)return {R,h};unput(R);}}return null;};
+  const tried=[];
+  for(const [,p0] of S0){if(flips.length>=6||tried.length>40)break;if(flips.some(q=>len(sub(q,p0))<16))continue;levels(p0);if(hi<lo)continue;
+    for(const way of[1,-1]){const u=up(p0);let p=p0,prev=dot(pull(p),u),N=null;
+      for(let i=1;i<60;i++){const q=add(p,u,way*i*.5),v=dot(pull(q),u);if(!inside(q,3))break;if(v>=0){N=add(q,u,-way*.5*v/(v-prev+1e-9));break;}prev=v;}
+      if(N)for(const h of[2,1,.5,.25])for(let m=0;m<12;m++){let b=null,bg=grav(N);for(const a of[[1,0,0],[0,1,0],[0,0,1]])for(const t of[-h,h]){const q=add(N,a,t),v=grav(q);if(v<bg&&inside(q,3)){bg=v;b=q;}}if(!b)break;N=b;} // to the very middle, where nothing pulls sideways
+      if(!N||grav(N)>.06||flips.some(q=>len(sub(q,N))<24)||tried.some(q=>len(sub(q,N))<5))continue;tried.push(N);
+      const open=way>0,w=6,e=open?-2.5:1,h=open?2.5:2.6,f=frame(N,u),g={u:u.map(v=>-v),x:f.x,z:f.z.map(v=>-v)};
+      if(!fits(add(N,u,open?-2.5:-3.6),f,w,open?5:7.2,true))continue;
+      const top=put(add(N,u,e),f,w,h,0,0,0,{flip:open?'top':'floor'}),bot=put(add(N,u,-e),g,w,h,0,0,0,{flip:open?'top':'floor'}),belt=open?null:put(add(N,u,-1),f,w,2,0,0,0,{flip:'both'});top.twin=bot;top.belt=belt;
+      const a=landing(top),b=a&&landing(bot);
+      if(a&&b){byN[root(bot)].area=root(top);if(belt)belt.area=root(top);flips.push(N);break;}
+      if(a){unlay(a.h);unput(a.R);}unput(top);unput(bot);if(belt)unput(belt);}}
+  grow();
+  const fill=()=>{for(const [,p] of S0){if(rooms.length>=o.max)break;if(!near(RM,p).some(r=>inBox(r,p,2,1)))seed(p);}};
+  // every level gets stairs within reach, taking out a room or two if they are in the way
+  const stairs=()=>{for(const A of rooms.slice()){if(A.gone||A.flip||halls.some(h=>h.stairs&&[h.a,h.b].some(r=>r.k===A.k&&dot(r.f.u,A.f.u)>.8&&len(sub(r.p,A.p))<26)))continue;
+    const l=rooms.filter(r=>!r.flip&&r.k!==A.k&&Math.abs(r.k-A.k)<4&&len(sub(r.p,A.p))<30&&len(sub(r.p,A.p))>12&&dot(r.f.u,A.f.u)>.7).sort((a,b)=>len(sub(a.p,A.p))-len(sub(b.p,A.p)));
+    if(!l.some(r=>straight(A,r,'stairs')))l.some(r=>!r.gone&&straight(A,r,'stairs',true));}};
+  fill();stairs();fill();sort();
+  // join regions: straight hallways, nearest pairs first
+  const merge=(reach,cut)=>{const P=[];for(let i=0;i<rooms.length;i++)for(let j=i+1;j<rooms.length;j++){const d=len(sub(rooms[i].p,rooms[j].p));if(d<reach&&d>6&&root(rooms[i])!==root(rooms[j])&&!rooms[i].flip&&!rooms[j].flip)P.push([d,rooms[i],rooms[j]]);}
+    P.sort((a,b)=>a[0]-b[0]);for(const [,a,b] of P)if(!a.gone&&!b.gone&&root(a)!==root(b)&&straight(a,b,'link',cut)&&cut)sort();};
+  merge(34);
+  // then hallways that keep to one deck's curve, out past the livable zone and round to another region
+  const round=()=>{for(const A of rooms.slice())for(const s of SIDES){if(A.gone||A.doors[s]||A.flip)continue;let p=A.p,d=out(A,s);const path=[],L=pot(A.p);let hit=false;
+    for(let i=0;i<70&&!hit;i++){const u=up(p);d=flat(d,u);p=onto(add(p,d,1),L);const g=grav(p);if(g<.15||g>2||!clear(add(p,up(p),1.3),1.9))break;
+      if(dot(sub(p,doorAt(A,s)),out(A,s))>=0||path.length)path.push(p);if(path.length<4)continue;
+      for(const B of near(RM,p)){if(root(B)===root(A)||B.flip||B===A)continue;const t=faces(B,p)[0];if(!t)continue;const b=doorAt(B,t),q=sub(b,p),l=len(q);if(l>6||l<1.5||dot(unit(q),d)<.5)continue;
+        const a=doorAt(A,s),ea=sub(a,path[0]),m=Math.min(8,path.length-1),pts=path.map((v,i)=>add(v,ea,Math.max(0,1-i/m)));if(lay(A,s,B,t,thin([...pts,b]),'bend')){hit=true;break;}}}}};
+  round();sort();
+  // and last, by taking out what is in the way and filling up again, a few times over. The time with the most rooms you can walk to wins
+  let best=null;const note=()=>{const c=new Map();let top=0;for(const r of rooms){const n=(c.get(root(r))||0)+1;c.set(root(r),n);top=Math.max(top,n);}
+    if(!best||top>best.top)best={top,rooms:rooms.slice(),halls:halls.slice(),doors:rooms.map(r=>({...r.doors}))};return c.size===1;};
+  note();for(let i=0;i<5;i++){merge(45,i>1?2:1);sort();round();sort();fill();sort();merge(30);round();sort();if(note())break;}
+  rooms.splice(0,rooms.length,...best.rooms);halls.splice(0,halls.length,...best.halls);rooms.forEach((r,i)=>{r.gone=false;r.doors=best.doors[i];});RM.clear();HM.clear();for(const r of rooms)file(RM,r.p,r);for(const h of halls)for(const m of h.mids)file(HM,m,{p:m,h});sort();
+  // keep what can be walked to from the start, and regions of their own that are big enough to look round
+  if(!rooms.length)return {rooms:[],halls:[],stairs:0,levels:0,marks:[],areas:0};
+  const count=new Map();for(const r of rooms)count.set(root(r),(count.get(root(r))||0)+1);
+  const main=[...count].sort((a,b)=>b[1]-a[1])[0][0],keep=rooms.filter(r=>root(r)===main||count.get(root(r))>5),hk=halls.filter(h=>keep.includes(h.a)&&keep.includes(h.b));
+  for(const h of hk)if(h.kind==='bend')h.stairs=false; // it follows one deck all the way
+  const first=keep.filter(r=>root(r)===main&&!r.flip).sort((a,b)=>len(sub(a.p,mid))-len(sub(b.p,mid)))[0];keep.sort((a,b)=>(b===first)-(a===first));
+  const marks=[];keep.filter(r=>r.twin).forEach((r,i)=>{const h=hk.find(h=>h.b===r),a=h.a,d=flat(sub(h.pts[1],a.p),a.f.u);marks.push({name:'Flip'+(i+1),p:add(a.p,a.f.u,.1),f:{u:a.f.u,x:cross(d,a.f.u),z:d.map(v=>-v)},turn:180});});
+  const bends=hk.filter(h=>h.kind!=='flip'&&h.turn>12).sort((a,b)=>b.turn-a.turn),took=[];
+  for(const h of bends){if(took.length>=12)break;const m=h.pts[h.pts.length>>1];if(took.some(q=>len(sub(q,m))<22))continue;took.push(m);const r=h.a,d=flat(sub(h.pts[1],r.p),r.f.u),x=cross(d,r.f.u);marks.push({name:'Bend'+took.length,p:add(r.p,r.f.u,.1),f:{u:r.f.u,x,z:d.map(v=>-v)},turn:Math.round(h.turn)});}
+  // regions no hallway could reach from the start get a marker of their own
+  [...new Set(keep.map(root))].filter(a=>a!==root(first)).forEach((a,i)=>{const r=keep.find(r=>root(r)===a&&!r.flip);if(r)marks.push({name:'Region'+(i+2),p:add(r.p,r.f.u,.1),f:r.f,turn:Math.round(angle(first.f.u,r.f.u))});});
+  // how much of the green gravity is within a few steps of a room or hallway
+  let green=0,got=0;const keepSet=new Set(keep);for(let x=-half[0]+1;x<half[0];x+=4)for(let y=-half[1]+1;y<half[1];y+=4)for(let w=-half[2]+1;w<half[2];w+=4){const p=[c[0]+x,c[1]+y,c[2]+w],g=grav(p);if(g<.8||g>1.2||!clear(p,1))continue;green++;if(near(RM,p).some(r=>keepSet.has(r)&&inBox(r,p,4,2.5))||near(HM,p).some(q=>keepSet.has(q.h.a)&&len(sub(q.p,p))<5))got++;}
+  return {rooms:keep,halls:hk,stairs:hk.filter(h=>h.stairs).length,levels:new Set(keep.filter(r=>!r.flip).map(r=>r.k)).size,low:Math.min(...keep.map(r=>r.k)),areas:new Set(keep.map(root)).size,marks,fill:green?got/green:0,door,flips:flips.length,bends:bends.length};
 }
-
 function interiorNodes(P){ // the rooms and hallways as text for a Godot scene: [sub resources, nodes]
-  const f=v=>{const t=+(+v).toFixed(4);return String(t===0?0:t);},count={};let sub='',out='[node name="Interior" type="Node3D" parent="."]\n\n';
-  const ids=new Map();
-  for(const r of P.rooms){const d=count[r.k]=(count[r.k]||0)+1,name='Deck'+(r.k-P.low+1)+'Room'+d,{x,u,z}=r.f;ids.set(r,name);
-    out+='[node name="'+name+'" type="Node3D" parent="Interior"]\ntransform = Transform3D('+[x[0],u[0],z[0],x[1],u[1],z[1],x[2],u[2],z[2],...r.p].map(f).join(', ')+')\nscript = ExtResource("room")\nsize = Vector3('+P.size.map(f).join(', ')+')\n'
-      +[['+x','door_plus_x'],['-x','door_minus_x'],['+z','door_plus_z'],['-z','door_minus_z']].filter(q=>r.doors[q[0]]).map(q=>q[1]+' = true\n').join('')+'door_size = Vector2('+P.door.map(f).join(', ')+')\ngravity = ExtResource("grid")\n\n';}
+  const f=v=>{const t=+(+v).toFixed(4);return String(t===0?0:t);},count={},T=(q,p)=>'transform = Transform3D('+[q.x[0],q.u[0],q.z[0],q.x[1],q.u[1],q.z[1],q.x[2],q.u[2],q.z[2],...p].map(f).join(', ')+')\n';let sub='',out='[node name="Interior" type="Node3D" parent="."]\n\n',nf=0;
+  for(const r of P.rooms){const g=r.flip?'Flip':'Deck'+(r.k-P.low+1)+'Room',d=count[g]=(count[g]||0)+1;
+    out+='[node name="'+(r.flip?'FlipRoom'+d:g+d)+'" type="Node3D" parent="Interior"]\n'+T(r.f,r.p)+'script = ExtResource("room")\nsize = Vector3('+[r.size,r.tall,r.size].map(f).join(', ')+')\n'
+      +[['+x','door_plus_x'],['-x','door_minus_x'],['+z','door_plus_z'],['-z','door_minus_z']].filter(q=>r.doors[q[0]]).map(q=>q[1]+' = true\n').join('')+'door_size = Vector2('+[P.door[0],Math.min(P.door[1],r.tall)].map(f).join(', ')+')\n'+(r.flip?({top:'has_ceiling = false\n',floor:'has_floor = false\n',both:'has_ceiling = false\nhas_floor = false\nhas_light = false\n'})[r.flip]+'floor_color = Color(0.62, 0.45, 0.66, 1)\n':'')+'gravity = ExtResource("grid")\n\n';}
   P.halls.forEach((h,i)=>{
     sub+='[sub_resource type="Curve3D" id="path'+i+'"]\n_data = {\n"points": PackedVector3Array('+h.pts.map(p=>'0, 0, 0, 0, 0, 0, '+p.map(f).join(', ')).join(', ')+'),\n"tilts": PackedFloat32Array('+h.pts.map(()=>0).join(', ')+')\n}\npoint_count = '+h.pts.length+'\n\n';
-    out+='[node name="'+(h.stairs?(i%2?'Ramp':'Stairs'):'Hallway')+(i+1)+'" type="Path3D" parent="Interior"]\ncurve = SubResource("path'+i+'")\nscript = ExtResource("hallway")\nsize = Vector2('+P.door.map(f).join(', ')+')\n'+(h.stairs&&!(i%2)?'stairs = true\n':'')+'gravity = ExtResource("grid")\n\n';});
+    out+='[node name="'+(h.stairs?(i%2?'Ramp':'Stairs'):h.turn>12?'Bend':'Hallway')+(i+1)+'" type="Path3D" parent="Interior"]\ncurve = SubResource("path'+i+'")\nscript = ExtResource("hallway")\nsize = Vector2('+P.door.map(f).join(', ')+')\n'+(h.stairs&&!(i%2)?'stairs = true\n':'')+(h.turn>12?'floor_color = Color(0.62, 0.45, 0.66, 1)\n':'')+'gravity = ExtResource("grid")\n\n';});
+  out+='[node name="Transitions" type="Node3D" parent="."]\nscript = ExtResource("transitions")\n\n'+P.marks.map(m=>'[node name="'+m.name+'" type="Marker3D" parent="Transitions"]\n'+T(m.f,m.p)+'metadata/turn = '+m.turn+'\n\n').join('');
   return [sub,out];
 }
 //</core>
@@ -2975,10 +3129,10 @@ function buildBake(hallways,model){
   const stem=fileStem().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').replace(/_gravity$/,'')||'ship',ext=B.size.map(n=>(n-1)*B.step),mid=B.origin.map((v,i)=>v+ext[i]/2),res='ship_gravity/'+stem+'_gravity';
   const tres='[gd_resource type="Resource" script_class="GravityGrid" load_steps=2 format=4]\n\n[ext_resource type="Script" path="gravity_grid.gd" id="1"]\n\n[resource]\nscript = ExtResource("1")\nsize = Vector3i('+B.size.join(', ')+')\norigin = '+v3(...B.origin)+'\nspacing = '+String(+B.step.toFixed(7))+'\ndata = PackedByteArray("'+b64bytes(new Uint8Array(B.data.buffer))+'")\n';
   const tscn='[gd_scene load_steps=4 format=3]\n\n[ext_resource type="Script" path="ship_gravity.gd" id="1"]\n[ext_resource type="Resource" path="'+stem+'_gravity.tres" id="2"]\n\n[sub_resource type="BoxShape3D" id="Bounds"]\nsize = '+v3(...ext)+'\n\n[node name="ShipGravity" type="Area3D"]\nmonitorable = false\nscript = ExtResource("1")\ngrid = ExtResource("2")\n\n[node name="Bounds" type="CollisionShape3D" parent="."]\ntransform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, '+mid.map(f).join(', ')+')\nshape = SubResource("Bounds")\n';
-  const P=hallways?planInterior(SS,state.em,ship,state.decks,z,{max:60}):null,IN=P&&P.rooms.length?interiorNodes(P):null;
+  const P=hallways?planInterior(SS,state.em,ship,state.decks,z,{max:900}):null,IN=P&&P.rooms.length?interiorNodes(P):null;
   const scene=inner=>{const r=inner&&P.rooms[0],at=r?r.p.map((v,i)=>v+r.f.u[i]*.1+r.f.z[i]*2):[0,0,0],x=r?r.f.x:[1,0,0],u=r?r.f.u:[0,1,0],q=r?r.f.z:[0,0,1];
     return '[gd_scene format=3]\n\n[ext_resource type="Script" path="test_scene.gd" id="1"]\n[ext_resource type="PackedScene" path="player/player.tscn" id="2"]\n[ext_resource type="PackedScene" path="'+res+'.tscn" id="3"]\n'
-    +(inner?'[ext_resource type="Script" path="interior/room.gd" id="room"]\n[ext_resource type="Script" path="interior/hallway.gd" id="hallway"]\n[ext_resource type="Resource" path="'+res+'.tres" id="grid"]\n[ext_resource type="PackedScene" path="props/ball.tscn" id="ball"]\n[ext_resource type="PackedScene" path="props/crate.tscn" id="crate"]\n':'')
+    +(inner?'[ext_resource type="Script" path="interior/room.gd" id="room"]\n[ext_resource type="Script" path="interior/hallway.gd" id="hallway"]\n[ext_resource type="Script" path="interior/transitions.gd" id="transitions"]\n[ext_resource type="Resource" path="'+res+'.tres" id="grid"]\n[ext_resource type="PackedScene" path="props/ball.tscn" id="ball"]\n[ext_resource type="PackedScene" path="props/crate.tscn" id="crate"]\n':'')
     +'\n'+(inner?IN[0]:'')+'[sub_resource type="Environment" id="Env"]\nbackground_mode = 1\nbackground_color = Color(0.03, 0.04, 0.07, 1)\nambient_light_source = 2\nambient_light_color = Color(0.7, 0.78, 0.9, 1)\nambient_light_energy = 0.6\n\n'
     +'[node name="'+(inner?'HallwayScene':'Test')+'" type="Node3D"]\nscript = ExtResource("1")\nship_center = '+v3(ship.x,ship.y,ship.z)+'\nship_size = '+v3(ship.w,ship.h,ship.d)+'\ndeck_center = '+v3(z.x,z.y,z.z)+'\ndeck_size = '+v3(z.w,z.h,z.d)+'\ndeck_down = '+v3(...DOWN[z.down])+(inner?'\nopen_deck = false':'')+'\n\n[node name="ShipGravity" parent="." instance=ExtResource("3")]\n\n'
     +'[node name="Player" parent="." instance=ExtResource("2")]\ntransform = Transform3D('+[x[0],u[0],q[0],x[1],u[1],q[1],x[2],u[2],q[2],...at].map(f).join(', ')+')\n\n'
@@ -2990,7 +3144,7 @@ function buildBake(hallways,model){
   const readme=src('gdReadme').replace('{{SUMMARY}}',sum).replace(/\{\{STEM\}\}/g,stem).replace(/\{\{HALLWAYS\n([\s\S]*?)HALLWAYS\}\}\n/,IN?'$1':'').replace('{{START}}',IN?'hallway_scene.tscn':'test_scene.tscn');
   return {B,err,stem,P,files:[['project.godot',project],...(IN?[['hallway_scene.tscn',scene(true)]]:[]),['test_scene.tscn',scene(false)],['test_scene.gd',src('gdTest')],['README.txt',readme],
     ['player/ship_walker.gd',src('gdWalker')],['player/controls.gd',src('gdControls')],['player/mannequin.gd',src('gdMannequin')],['player/player.tscn',src('gdPlayerScene')],['player/CREDITS.txt',src('gdCredits')],...(model?[['player/mannequiny.glb',model]]:[]),
-    ['props/ball.tscn',src('gdBall')],['props/crate.tscn',src('gdCrate')],...(IN?[['interior/shell.gd',src('gdShell')],['interior/room.gd',src('gdRoom')],['interior/hallway.gd',src('gdHallway')]]:[]),
+    ['props/ball.tscn',src('gdBall')],['props/crate.tscn',src('gdCrate')],...(IN?[['interior/shell.gd',src('gdShell')],['interior/room.gd',src('gdRoom')],['interior/hallway.gd',src('gdHallway')],['interior/transitions.gd',src('gdTransitions')]]:[]),
     ['ship_gravity/gravity_grid.gd',src('gdGrid')],['ship_gravity/ship_gravity.gd',src('gdShip')],[res+'.tres',tres],[res+'.tscn',tscn]]};
 }
 function loadModel(){ // the mannequin for the test player, fetched only when something is exported
@@ -2998,12 +3152,12 @@ function loadModel(){ // the mannequin for the test player, fetched only when so
     const s=document.createElement('script');s.src='lib/mannequin.js';s.onload=done;s.onerror=()=>no(new Error('lib/mannequin.js did not load'));document.head.appendChild(s);});
 }
 function bakeExport(hallways){
-  const btns=[$('bExp'),$('hExp')];$('bMsg').textContent=hallways?'Baking the grid and laying out hallways…':'Baking the grid…';btns.forEach(b=>b.disabled=true);
+  const btns=[$('bExp'),$('hExp')];$('bMsg').textContent=hallways?'Baking the grid and filling the ship with rooms and hallways. A large ship can take half a minute…':'Baking the grid…';btns.forEach(b=>b.disabled=true);
   setTimeout(async()=>{try{
     const r=buildBake(hallways,await loadModel()),e=r.err,P=r.P,n=v=>v<.001?'0.001':v.toFixed(3);
     if(hallways&&P.halls.length<1){$('bMsg').textContent='No hallways fit here. They need livable gravity (see Auto decks) across at least two 8 m rooms inside the ship box. Try a bigger ship box or a wider gravity range, or use the other button.';btns.forEach(b=>b.disabled=false);return;}
     const blob=zipStore(r.files.map(q=>[r.stem+'_gravity_test/'+q[0],q[1]])),s=P?P.halls.filter(h=>h.stairs).length:0;
-    saveFile(r.stem+(hallways?'-godot-hallways.zip':'-godot-baked.zip'),blob,t=>{$('bMsg').textContent=t;},(hallways?P.rooms.length+' rooms, '+(P.halls.length-s)+' hallways and '+s+' ramps or stairs on '+P.levels+' deck level'+(P.levels>1?'s':'')+'. ':'')+r.B.size.join(' × ')+' points, '+(blob.size/1048576).toFixed(1)+' MB. Compared with the simulator it is within '+n(e[0])+' g on the decks (green box) and within '+n(e[1])+' g at the worst spot in the ship.'+(e[0]>.03?' More grid points will bring it closer.':''));
+    saveFile(r.stem+(hallways?'-godot-hallways.zip':'-godot-baked.zip'),blob,t=>{$('bMsg').textContent=t;},(hallways?P.rooms.length+' rooms, '+(P.halls.length-s)+' hallways and '+s+' ramps or stairs, reaching '+Math.round(P.fill*100)+'% of the 0.8 to 1.2 g space. '+(P.marks.length?P.marks.length+' places where down changes direction: press N in the scene to visit them. ':'')+(P.areas>1?'They form '+P.areas+' separate regions, because gravity between them is too steep or too weak to walk. ':''):'')+r.B.size.join(' × ')+' points, '+(blob.size/1048576).toFixed(1)+' MB. Compared with the simulator it is within '+n(e[0])+' g on the decks (green box) and within '+n(e[1])+' g at the worst spot in the ship.'+(e[0]>.03?' More grid points will bring it closer.':''));
   }catch(err){$('bMsg').textContent='The grid could not be baked: '+err.message;}btns.forEach(b=>b.disabled=false);},30);
 }
 $('bExp').addEventListener('click',()=>bakeExport(false));
