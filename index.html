@@ -261,9 +261,11 @@ details.in summary{cursor:pointer;color:var(--mute);font-size:13px}
       <div class="row"><div class="top"><label for="bN">Grid points along the longest side</label><output id="bNO"></output></div><input type="range" id="bN" min="24" max="128" step="4"></div>
     </div>
     <p class="hint" id="bInfo" style="margin-bottom:10px"></p>
-    <button class="btn primary" id="bExp">Download baked gravity for Godot 4 (.zip)</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="bExp">Download baked gravity for Godot 4 (.zip)</button>
+    <button class="btn primary" id="hExp">Download it with hallways and stairs (.zip)</button></div>
     <p class="hint" id="bMsg" role="status" style="color:var(--ink);margin-top:8px"></p>
     <p class="hint" style="margin-top:8px">Zero-gravity pockets inside the ship, or enclosed by stronger gravity, stay in the grid. Trimming only works inward from the outside.</p>
+    <p class="hint" style="margin-top:8px">The second button adds rooms, hallways, ramps and staircases laid along the auto deck levels inside the ship box, to try moving around in. In Godot, drag a hallway's points and its floor and walls follow.</p>
     <details class="in" style="margin-bottom:0"><summary>Older export: separate gravity boxes</summary>
       <div class="row" style="margin-top:10px"><div class="top"><label for="gN">Gravity boxes per side</label><output id="gNO">8</output></div><input type="range" id="gN" min="4" max="16" step="1" value="8"></div>
       <button class="btn" id="gExp" style="margin-top:10px">Download Area3D boxes (.zip)</button>
@@ -305,6 +307,7 @@ details b{font-weight:500}
 
 <!-- Files that go into the Godot export as they are -->
 <script type="text/plain" id="gdGrid">
+@tool
 class_name GravityGrid
 extends Resource
 ## A gravity field baked by Gravity Emitter Bench: one vector (m/s^2) per grid point.
@@ -425,31 +428,36 @@ func _on_body_exited(body: Node3D) -> void:
 extends Node3D
 ## Builds a simple stand-in ship around the baked gravity so you can walk around in it.
 
+const CRATE = preload("props/crate.tscn")
+
 @export var ship_center: Vector3
 @export var ship_size: Vector3
 @export var deck_center: Vector3
 @export var deck_size: Vector3
 @export var deck_down: Vector3 = Vector3.DOWN
+## Off for the hallway scene, which has its own floors and places the player itself.
+@export var open_deck := true
 
 const G0 := 9.80665
 
 @onready var _gravity: ShipGravity = $ShipGravity
-@onready var _player: CharacterBody3D = $Player
+@onready var _player: ShipWalker = $Player
 @onready var _arrows: MultiMeshInstance3D = $Arrows
 @onready var _hud: Label = $Hud/Label
-
-var _crates: Array[RigidBody3D] = []
 
 
 func _ready() -> void:
 	_build_hull()
-	_build_deck()
 	_build_arrows()
+	if not open_deck:
+		return
+	_build_deck()
 	var across: Vector3 = _deck_across()
 	for i in 6:
 		_add_crate(deck_center + across * (i - 2.5) * 1.6)
 	_player.global_position = deck_center + deck_down.cross(across) * minf(4.0, _deck_extent(deck_down.cross(across)) * 0.35)
 	_player.basis = Basis(Quaternion(Vector3.UP, -deck_down)) if absf(deck_down.y) < 0.99 else Basis(Vector3.RIGHT, PI if deck_down.y > 0.0 else 0.0)
+	_player.set_start(_player.global_transform)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -465,18 +473,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_gravity.charge_to(1.0)
 		KEY_V:
 			_arrows.visible = not _arrows.visible
-		KEY_C:
-			_add_crate(_player.eye_position() + _player.look_direction() * 2.5)
+		KEY_G:
+			_add_crate(_player.head.global_position - _player.head.global_basis.z * 2.5)
+		KEY_R:
+			_player.respawn()
 
 
 func _process(_delta: float) -> void:
-	var g: Vector3 = ShipGravity.total_at(_player)
 	var inside: bool = AABB(ship_center - ship_size / 2.0, ship_size).has_point(_player.global_position)
 	_hud.text = "Gravity here %.2f g    Ship strength %d%%    %s    %s\n" % [
-		g.length() / G0, roundi(_gravity.strength * 100.0),
-		"inside the ship" if inside else "outside the ship",
-		"flying" if _player.flying else "walking"]
-	_hud.text += "1 off   2 charge up (5 s)   3 on   |   WASD move   Space jump   F fly through walls   C drop a crate   V arrows   Esc free the mouse"
+		_player.gravity.length() / G0, roundi(_gravity.strength * 100.0),
+		"inside the ship" if inside else "outside the ship", _player.status()]
+	_hud.text += """WASD move   Shift sprint   Space jump   T first or third person   B drop a ball   G drop a crate   R back to start
+In the air: look to turn the body, Q and E (LB and RB) roll   Floating: Space up, Ctrl down
+Gravity: 1 off   2 charge up (5 s)   3 on      V arrows   F fly through walls   Esc free the mouse"""
 
 
 func _deck_across() -> Vector3:
@@ -531,19 +541,9 @@ func _box_mesh(size: Vector3, material: Material) -> MeshInstance3D:
 
 
 func _add_crate(pos: Vector3) -> void:
-	var crate := RigidBody3D.new()
-	crate.mass = 20.0
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3.ONE * 0.8
-	shape.shape = box
-	crate.add_child(shape)
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.9, 0.62, 0.3)
-	crate.add_child(_box_mesh(box.size, material))
+	var crate: RigidBody3D = CRATE.instantiate()
 	add_child(crate)
 	crate.global_position = pos
-	_crates.append(crate)
 
 
 ## One arrow per sample point, pointing the way things fall at full strength.
@@ -587,82 +587,1119 @@ func _build_arrows() -> void:
 		multi.set_instance_color(i, colors[i])
 	_arrows.multimesh = multi
 </script>
-<script type="text/plain" id="gdPlayer">
+<script type="text/plain" id="gdWalker">
+class_name ShipWalker
 extends CharacterBody3D
-## First-person walker that stands up along whatever gravity it is in.
+## A player for baked ship gravity, where "down" can be any direction.
+##
+## On a deck the body stands along the pull and the head looks around, as in any first-person game.
+## In the air nothing turns the body except the player: looking turns all of it, as far round as you like,
+## and roll_left and roll_right tip it sideways. Touch a deck too far from upright and you fall over.
 
-const WALK_SPEED := 6.0
-const FLY_SPEED := 25.0
-const JUMP_SPEED := 4.0
-const FLOATING_BELOW := 0.3  # m/s^2: weaker than this, there is no useful "up"
+const Controls = preload("controls.gd")
+const BALL = preload("../props/ball.tscn")
+const G0 := 9.80665
+const LOOK_LIMIT := deg_to_rad(85.0)
+const STAND := 1.8              # heights of the body (m)
+const LYING := 0.8
 
-var flying := false
+@export_group("On foot")
+@export var walk_speed := 5.6
+@export var sprint_speed := 9.0
+@export var jump_velocity := 5.0
+@export var ground_accel := 60.0
+@export var air_control := 2.0
+## How long you can be off the floor and still count as standing, for gaps and steps (seconds).
+@export var coyote := 0.15
+## Gravity (g) that is enough to walk under. Below half of it the player floats.
+@export var walk_above := 0.1
+## Fastest the body turns to follow "down" while standing (radians per second).
+@export var turn_rate := 4.0
+## The player's own mass (kg), for knocking loose things about.
+@export var mass := 80.0
 
-@onready var _camera: Camera3D = $Camera
+@export_group("Turning in the air")
+## How fast Q and E (LB and RB) tip the body sideways (radians per second).
+@export var roll_speed := 2.6
+## After this long in the air the body swings in line with the view, so a level view means feet down.
+## Until then a hop leaves it as it was (seconds).
+@export var body_follows_after := 1.0
+
+@export_group("Falling over")
+## Touching a deck further than this from upright, side to side, is a fall (degrees).
+@export_range(0.0, 90.0) var fall_side := 20.0
+## The same, front to back (degrees).
+@export_range(0.0, 90.0) var fall_front := 45.0
+## How long to hold jump to get up (seconds).
+@export var get_up_hold := 0.6
+@export var crawl_speed := 1.2
+
+@export_group("Floating")
+@export var jet_speed := 12.0
+@export var jet_boost := 30.0
+@export var jet_accel := 9.0
+@export var jet_drift := 0.2
+
+@export_group("Looking")
+@export var third_person := false
+@export var camera_distance := 3.4
+@export var mouse_sensitivity := 0.0025
+@export var pad_look_speed := 3.2
+@export var fov := 75.0
+
+var space_mode := "grav"        # "grav" under gravity, "eva" floating
+var gravity := Vector3.ZERO     # m/s^2, at the middle of the body
+var up := Vector3.UP            # away from the pull
+var standing := false           # feet on a deck
+var prone := false              # fell over
+var flying := false             # through walls, for looking around a level
+var get_up_t := 0.0             # how long jump has been held to get up
+var last_landing := Vector2.ZERO  # degrees from upright at the last touchdown: side to side, front to back
+
+var _capsule: CapsuleShape3D
+var _spawn: Transform3D
+var _height := STAND
+var _floor_t := 0.0
+var _air := 0.0
+var _roll_v := 0.0
+var _view_q := Quaternion.IDENTITY  # what is left of a sudden turn, eased out of the view
+var _view_off := Vector3.ZERO
+var _view_rate := 8.0
+
+@onready var head: Node3D = $Head
+@onready var camera: Camera3D = $Head/Camera3D
+@onready var shape: CollisionShape3D = $CollisionShape3D
+@onready var mannequin: Node3D = $Mannequin
 
 
 func _ready() -> void:
+	_setup_controls()
+	_spawn = global_transform
+	floor_snap_length = 0.35
+	floor_stop_on_slope = true
+	floor_max_angle = deg_to_rad(50.0)
+	platform_floor_layers = 0
+	shape.shape = shape.shape.duplicate()
+	_capsule = shape.shape
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func eye_position() -> Vector3:
-	return _camera.global_position
+func _setup_controls() -> void:
+	Controls.setup()
 
 
-func look_direction() -> Vector3:
-	return -_camera.global_basis.z
+## Where respawn() goes back to.
+func set_start(place: Transform3D) -> void:
+	_spawn = place
 
+
+## One line for a HUD.
+func status() -> String:
+	if flying:
+		return "flying through walls"
+	if prone:
+		return "FELL OVER   hold [Space] to get up  %d%%" % roundi(100.0 * minf(get_up_t / get_up_hold, 1.0))
+	if standing:
+		return "standing"
+	if space_mode == "eva":
+		return "floating"
+	var lean := lean_from(up)
+	return "in the air, leaning %d° sideways, %d° front to back%s" % [
+		roundi(lean.x), roundi(lean.y), "  (would fall)" if would_fall(lean) else ""]
+
+
+func respawn() -> void:
+	global_transform = _spawn
+	velocity = Vector3.ZERO
+	space_mode = "grav"
+	standing = false
+	prone = false
+	_air = 0.0
+	_roll_v = 0.0
+	_set_height(STAND)
+	head.rotation = Vector3.ZERO
+	_view_q = Quaternion.IDENTITY
+	_view_off = Vector3.ZERO
+	reset_physics_interpolation()
+
+
+# --- Looking and turning ---
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_object_local(Vector3.UP, -event.relative.x * 0.0025)
-		_camera.rotation.x = clampf(_camera.rotation.x - event.relative.y * 0.0025, -1.5, 1.5)
-	elif event is InputEventMouseButton and event.pressed:
+		_look(event.relative * mouse_sensitivity)
+	elif event is InputEventMouseButton and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		elif event.physical_keycode == KEY_F:
-			flying = not flying
-			velocity = Vector3.ZERO
+	elif event.is_action_pressed("ui_cancel"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event.is_action_pressed("toggle_view"):
+		third_person = not third_person
+	elif event.is_action_pressed("fly"):
+		flying = not flying
+		standing = false
+		prone = false
+		velocity = Vector3.ZERO
+	elif event.is_action_pressed("drop_ball"):
+		drop_ball()
 
+
+## True in the air or floating: the body goes where the view goes, and nothing else turns it.
+func turns_freely() -> bool:
+	return not standing and not prone
+
+
+func _look(amount: Vector2) -> void:
+	amount *= camera.fov / fov
+	if turns_freely():
+		spin(Basis(global_basis.y, -amount.x) * Basis(global_basis.x, -amount.y))
+	else:
+		rotate_object_local(Vector3.UP, -amount.x)
+		head.rotation.x = clampf(head.rotation.x - amount.y, -LOOK_LIMIT, LOOK_LIMIT)
+
+
+## Turns the whole body about its middle.
+func spin(turn: Basis) -> void:
+	var pivot: Vector3 = shape.global_position
+	global_transform = Transform3D((turn * global_basis).orthonormalized(), pivot + turn * (global_position - pivot))
+
+
+func _turn_in_air(delta: float) -> void:
+	var roll: float = Input.get_axis("roll_left", "roll_right") * roll_speed
+	_roll_v = lerpf(_roll_v, roll, 1.0 - exp(-12.0 * delta))
+	if absf(_roll_v) > 0.002:
+		spin(Basis(-head.global_basis.z, _roll_v * delta))
+	# Bring the body in line with the head. The view itself does not turn.
+	if _air > body_follows_after and absf(head.rotation.x) > 0.0001:
+		var step: float = head.rotation.x * (1.0 - exp(-6.0 * delta))
+		head.rotation.x -= step
+		spin(Basis(global_basis.x, step))
+
+
+## On a deck the body keeps to the pull as it changes underfoot.
+func _stand_along_pull(delta: float) -> void:
+	var angle: float = global_basis.y.angle_to(up)
+	if angle < 0.0005:
+		return
+	var axis: Vector3 = global_basis.y.cross(up)
+	axis = axis.normalized() if axis.length() > 0.001 else global_basis.x
+	var turn := Basis(axis, minf(angle * (1.0 - exp(-12.0 * delta)), turn_rate * delta))
+	global_basis = (turn * global_basis).orthonormalized()
+
+
+## How far the body leans from `direction`, in degrees: x side to side, y front to back.
+func lean_from(direction: Vector3) -> Vector2:
+	var n: Vector3 = global_basis.inverse() * direction
+	return Vector2(rad_to_deg(asin(clampf(absf(n.x), 0.0, 1.0))), rad_to_deg(atan2(absf(n.z), n.y)))
+
+
+func would_fall(lean: Vector2) -> bool:
+	return lean.x > fall_side or lean.y > fall_front
+
+
+# --- Every physics tick ---
 
 func _physics_process(delta: float) -> void:
-	var move := Vector3(_axis(KEY_A, KEY_D), 0.0, _axis(KEY_W, KEY_S)).limit_length()
-	var gravity: Vector3 = ShipGravity.total_at(self)
-	if gravity.length() > FLOATING_BELOW:
-		_stand_along(-gravity.normalized(), delta)
+	var pad := Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	if pad != Vector2.ZERO:
+		_look(pad * pad.length() * pad_look_speed * delta)
+	gravity = ShipGravity.total_at(shape)
+	_pick_mode()
+	if space_mode == "grav":
+		up = -gravity.normalized()
+		up_direction = up
+	_air = 0.0 if standing or prone else _air + delta
+	if turns_freely():
+		_turn_in_air(delta)
+	elif space_mode == "grav":
+		_stand_along_pull(delta)
+	_step(delta)
+
+
+func _step(delta: float) -> void:
 	if flying:
-		global_position += _camera.global_basis * move * FLY_SPEED * delta
+		var input := move_input()
+		global_position += head.global_basis * Vector3(input.x, 0.0, input.y) * 25.0 * delta
 		return
-	if gravity.length() <= FLOATING_BELOW:
-		# Floating: push off gently in the direction you look.
-		velocity += gravity * delta + _camera.global_basis * move * 3.0 * delta
-		move_and_slide()
+	if space_mode == "grav":
+		_grav_step(delta)
+	else:
+		_eva_step(delta)
+
+
+## Gravity can be anywhere from nothing to more than 1 g here, so the mode follows the field.
+func _pick_mode() -> void:
+	var pull: float = gravity.length() / G0
+	if space_mode == "grav" and pull < walk_above * 0.5:
+		_float()
+	elif space_mode == "eva" and pull >= walk_above:
+		space_mode = "grav"
+		motion_mode = CharacterBody3D.MOTION_MODE_GROUNDED
+
+
+func _float() -> void:
+	space_mode = "eva"
+	standing = false
+	prone = false
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+
+
+static func move_input() -> Vector2:
+	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+
+
+## The direction asked for, along the deck.
+func _walk_direction(input: Vector2) -> Vector3:
+	var right: Vector3 = global_basis.x.slide(up)
+	var ahead: Vector3 = (-global_basis.z).slide(up)
+	if ahead.length() < 0.3:
+		ahead = global_basis.y.slide(up)       # looking straight up or down
+	return (right.normalized() * input.x - ahead.normalized() * input.y).limit_length()
+
+
+func _grav_step(delta: float) -> void:
+	_update_height(delta)
+	_fall_and_time(delta)
+	if prone:
+		_prone_step(delta)
 		return
+	var rise: float = velocity.dot(up)
+	var flat: Vector3 = velocity - up * rise
+	var input := move_input()
+	if Input.is_action_just_pressed("jump") and standing:
+		rise = jump_velocity
+		standing = false
+	var speed: float = sprint_speed if Input.is_action_pressed("sprint") and input.y < -0.1 else walk_speed
+	var want: Vector3 = _walk_direction(input) * speed
+	if standing:
+		flat = flat.move_toward(want, ground_accel * delta)
+	else:
+		flat = flat.lerp(want, 1.0 - exp(-air_control * delta))
+	_finish_step(flat, rise)
+
+
+func _fall_and_time(delta: float) -> void:
+	_floor_t = 0.0 if is_on_floor() else _floor_t + delta
+	if _floor_t > coyote:
+		standing = false
+	if not is_on_floor():
+		velocity += gravity * delta
+
+
+## Moves, stays on the deck while walking, and notices touching down.
+func _finish_step(flat: Vector3, rise: float) -> void:
+	velocity = flat + up * rise
+	var stay_down: bool = is_on_floor() and rise <= 0.1
+	move()
+	if stay_down and not is_on_floor():
+		apply_floor_snap()             # the pull is rarely square to the deck, so walking can drift off it
+	if is_on_floor() and not standing and not prone:
+		_touch_down(get_floor_normal())
+
+
+# --- Touching down and falling over ---
+
+func _touch_down(normal: Vector3) -> void:
+	# Upright along the pull also counts, or stepping off the side of a ramp would be a fall.
+	var lean := lean_from(normal)
+	var pull_lean := lean_from(up)
+	last_landing = lean
+	if would_fall(lean) and would_fall(pull_lean):
+		prone = true
+		get_up_t = 0.0
+	else:
+		standing = true
+	_land_hard(_air)
+	_settle(up, _deck_below())
+
+
+## For camera effects and sounds.
+func _land_hard(_time_in_air: float) -> void:
+	pass
+
+
+func _deck_below() -> Vector3:
+	var from: Vector3 = shape.global_position
+	var hit := ray(from, from - up * (STAND + 0.4))
+	if hit.is_empty() or hit.collider is RigidBody3D:
+		return from - up * _height * 0.5
+	return hit.position
+
+
+## Puts the body upright with its feet on `feet`, still looking the same way. What the head cannot do by
+## itself, such as righting a sideways view, is eased out of the picture instead of snapping.
+func _settle(new_up: Vector3, feet: Vector3) -> void:
+	var before: Transform3D = head.global_transform
+	var body_before: Transform3D = mannequin.global_transform
+	var view: Vector3 = -before.basis.z
+	var ahead: Vector3 = view.slide(new_up)
+	if ahead.length() < 0.1:
+		ahead = before.basis.y.slide(new_up) * (1.0 if view.dot(new_up) < 0.0 else -1.0)
+	if prone:
+		_set_height(LYING)
+	global_transform = Transform3D(Basis.looking_at(ahead.normalized(), new_up), feet + new_up * 0.02)
+	head.rotation = Vector3(clampf(asin(clampf(view.dot(new_up), -1.0, 1.0)), -LOOK_LIMIT, LOOK_LIMIT), 0, 0)
+	var now: Transform3D = head.global_transform
+	var turn: Quaternion = (now.basis.inverse() * before.basis).orthonormalized().get_rotation_quaternion()
+	_view_q = (turn * _view_q).normalized()
+	if _view_q.w < 0.0:
+		_view_q = -_view_q                 # the short way round
+	_view_off = now.basis.inverse() * (before.basis * _view_off + before.origin - now.origin)
+	_view_rate = lerpf(8.0, 3.0, _view_q.get_angle() / PI)
+	reset_physics_interpolation()
+	mannequin.ease_from(body_before)
+
+
+func _prone_step(delta: float) -> void:
+	var rise: float = velocity.dot(up)
+	var flat: Vector3 = velocity - up * rise
+	flat = flat.move_toward(_walk_direction(move_input()) * crawl_speed, 10.0 * delta)
+	_finish_step(flat, rise)
+	get_up_t = get_up_t + delta if Input.is_action_pressed("jump") else 0.0
+	if _floor_t > 0.5:
+		prone = false                  # slid off an edge
+	elif get_up_t >= get_up_hold and _has_room(1.0):
+		prone = false
+		standing = true
+		get_up_t = 0.0
+
+
+func _wanted_height() -> float:
+	return LYING if prone else STAND
+
+
+func _update_height(delta: float) -> void:
+	var want := _wanted_height()
+	if want > _height and not _has_room(want):
+		return
+	if want != _height:
+		_set_height(move_toward(_height, want, 4.0 * delta))
+
+
+func _has_room(tall: float) -> bool:
+	return not test_move(global_transform, global_basis.y * (tall - _height))
+
+
+func _set_height(tall: float) -> void:
+	_height = tall
+	_capsule.height = tall
+	shape.position.y = tall * 0.5
+	head.position.y = remap(tall, LYING, 1.0, 0.45, 1.0) if tall < 1.0 else remap(tall, 1.0, STAND, 1.0, 1.6)
+
+
+# --- Next to no gravity ---
+
+func _eva_step(delta: float) -> void:
+	_update_height(delta)
+	var input := move_input()
+	var wish: Vector3 = head.global_basis * Vector3(input.x, 0.0, input.y) \
+			+ global_basis.y * (Input.get_action_strength("jump") - Input.get_action_strength("crouch"))
+	wish = wish.limit_length()
 	velocity += gravity * delta
-	var falling: Vector3 = velocity.project(up_direction)
-	var along: Vector3 = velocity - falling
-	var wanted: Vector3 = (basis * move).slide(up_direction) * WALK_SPEED
-	along = along.move_toward(wanted, (40.0 if is_on_floor() else 6.0) * delta)
-	if is_on_floor() and Input.is_physical_key_pressed(KEY_SPACE):
-		falling = up_direction * JUMP_SPEED
-	velocity = along + falling
+	if wish != Vector3.ZERO:
+		var speed: float = jet_boost if Input.is_action_pressed("sprint") else jet_speed
+		velocity = velocity.move_toward(wish * speed, jet_accel * delta)
+	else:
+		velocity *= exp(-jet_drift * delta)
+	move()
+
+
+# --- Loose things ---
+
+## move_and_slide() treats a loose ball like a wall. This shares the momentum out instead, by mass: a ball flies
+## off and hardly slows the player, a heavy crate does.
+func move() -> void:
+	var before := velocity
 	move_and_slide()
+	for i in get_slide_collision_count():
+		var hit := get_slide_collision(i)
+		var body := hit.get_collider() as RigidBody3D
+		if body == null or body.freeze:
+			continue
+		var push: Vector3 = -hit.get_normal()
+		if space_mode == "grav":
+			if absf(push.dot(up)) > 0.8:
+				continue               # standing on it
+			push = push.slide(up).normalized()
+		var arm: Vector3 = hit.get_position() - body.global_position
+		var closing: float = (before - body.linear_velocity - body.angular_velocity.cross(arm)).dot(push)
+		if closing <= 0.0:
+			continue
+		var bounce: float = body.physics_material_override.bounce if body.physics_material_override else 0.0
+		var impulse: float = closing * (1.0 + bounce) * mass * body.mass / (mass + body.mass)
+		body.apply_impulse(push * impulse, arm)
+		velocity += push * (before.dot(push) - impulse / mass - velocity.dot(push))
 
 
-func _stand_along(up: Vector3, delta: float) -> void:
-	up_direction = up
-	var angle: float = basis.y.angle_to(up)
-	if angle < 0.0001:
+func drop_ball() -> RigidBody3D:
+	var ball: RigidBody3D = BALL.instantiate()
+	get_parent().add_child(ball)
+	ball.global_position = head.global_position - head.global_basis.z * 0.9
+	ball.linear_velocity = velocity - head.global_basis.z * 2.0
+	ball.reset_physics_interpolation()
+	return ball
+
+
+func ray(from: Vector3, to: Vector3) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1, [get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(query)
+
+
+# --- Camera ---
+
+func _process(delta: float) -> void:
+	var settle := exp(-_view_rate * delta)
+	_view_q = _view_q.slerp(Quaternion.IDENTITY, 1.0 - settle)
+	_view_off *= settle
+	var feel := _camera_feel(delta)
+	camera.position = _view_off + feel.origin
+	camera.basis = Basis(_view_q) * feel.basis
+	if third_person:
+		_pull_back()
+	mannequin.show_body(third_person)
+
+
+## Sway and the like, laid over the view. Nothing here; a game can add its own.
+func _camera_feel(_delta: float) -> Transform3D:
+	return Transform3D.IDENTITY
+
+
+## Third person: the same view from over the right shoulder, closer in where there is a wall behind.
+func _pull_back() -> void:
+	var from: Transform3D = head.get_global_transform_interpolated()
+	var back: Vector3 = camera.basis * Vector3(0.45, 0.25, camera_distance)
+	var reach: float = back.length()
+	var hit := ray(from.origin, from * (back * (reach + 0.3) / reach))
+	if not hit.is_empty():
+		back *= maxf(from.origin.distance_to(hit.position) - 0.3, 0.3) / reach
+	camera.position = back
+</script>
+<script type="text/plain" id="gdControls">
+extends RefCounted
+## Keyboard, mouse and controller bindings. Change them here, or make actions with the same names in
+## Project Settings > Input Map: those win.
+
+
+static func setup() -> void:
+	bind("move_forward", [KEY_W], [], [[JOY_AXIS_LEFT_Y, -1.0]])
+	bind("move_back", [KEY_S], [], [[JOY_AXIS_LEFT_Y, 1.0]])
+	bind("move_left", [KEY_A], [], [[JOY_AXIS_LEFT_X, -1.0]])
+	bind("move_right", [KEY_D], [], [[JOY_AXIS_LEFT_X, 1.0]])
+	bind("look_left", [], [], [[JOY_AXIS_RIGHT_X, -1.0]])
+	bind("look_right", [], [], [[JOY_AXIS_RIGHT_X, 1.0]])
+	bind("look_up", [], [], [[JOY_AXIS_RIGHT_Y, -1.0]])
+	bind("look_down", [], [], [[JOY_AXIS_RIGHT_Y, 1.0]])
+	bind("jump", [KEY_SPACE], [JOY_BUTTON_A])            # held: get up after a fall
+	bind("crouch", [KEY_CTRL, KEY_C], [JOY_BUTTON_B])    # floating: down
+	bind("sprint", [KEY_SHIFT], [JOY_BUTTON_LEFT_STICK])
+	bind("roll_left", [KEY_Q], [JOY_BUTTON_LEFT_SHOULDER])
+	bind("roll_right", [KEY_E], [JOY_BUTTON_RIGHT_SHOULDER])
+	bind("toggle_view", [KEY_T], [JOY_BUTTON_RIGHT_STICK])
+	bind("fly", [KEY_F])
+	bind("drop_ball", [KEY_B], [JOY_BUTTON_X])
+
+
+static func bind(action: String, keys: Array, buttons: Array = [], axes: Array = []) -> void:
+	if InputMap.has_action(action):
 		return
-	var axis: Vector3 = basis.y.cross(up)
-	axis = axis.normalized() if axis.length() > 0.001 else basis.x
-	basis = (Basis(axis, minf(angle, 4.0 * delta)) * basis).orthonormalized()
+	InputMap.add_action(action, 0.2)
+	for key in keys:
+		var press := InputEventKey.new()
+		press.physical_keycode = key
+		InputMap.action_add_event(action, press)
+	for button in buttons:
+		var pad := InputEventJoypadButton.new()
+		pad.device = -1
+		pad.button_index = button
+		InputMap.action_add_event(action, pad)
+	for axis in axes:
+		var stick := InputEventJoypadMotion.new()
+		stick.device = -1
+		stick.axis = axis[0]
+		stick.axis_value = axis[1]
+		InputMap.action_add_event(action, stick)
+</script>
+<script type="text/plain" id="gdMannequin">
+extends Node3D
+## The Godot mannequin (GDQuest's Mannequiny), following a ShipWalker. In first person only its shadow shows.
+
+const MODEL = preload("mannequiny.glb")
+const RUN_SPEED := 6.0          # m/s at which the run animation's feet keep up with the floor
+
+var _body: Node3D
+var _anim: AnimationPlayer
+var _meshes: Array[Node] = []
+var _shown := true
+var _lie := 0.0                 # 0 upright, 1 lying down
+var _yaw := 0.0
+var _ease := Transform3D.IDENTITY
+
+@onready var _player: ShipWalker = get_parent()
 
 
-func _axis(negative: Key, positive: Key) -> float:
-	return float(Input.is_physical_key_pressed(positive)) - float(Input.is_physical_key_pressed(negative))
+func _ready() -> void:
+	_body = MODEL.instantiate()
+	add_child(_body)
+	_anim = _body.find_children("*", "AnimationPlayer", true, false)[0]
+	_meshes = _body.find_children("*", "MeshInstance3D", true, false)
+	for clip in ["idle", "run"]:
+		_anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	_anim.play("idle")
+
+
+## Carries on from where the body was after it has been put somewhere else, and eases over.
+func ease_from(before: Transform3D) -> void:
+	_ease = (_player.global_transform.affine_inverse() * before).orthonormalized()
+
+
+func show_body(shown: bool) -> void:
+	if shown == _shown:
+		return
+	_shown = shown
+	for mesh: MeshInstance3D in _meshes:
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shown \
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+
+
+func _process(delta: float) -> void:
+	_ease = _ease.interpolate_with(Transform3D.IDENTITY, 1.0 - exp(-7.0 * delta))
+	transform = _ease
+	_lie = move_toward(_lie, 1.0 if _player.prone else 0.0, delta * 3.0)
+	var local_v: Vector3 = _player.global_basis.inverse() * _player.velocity
+	var pace := Vector2(local_v.x, local_v.z).length()
+	var on_foot: bool = not _player.prone and not _player.turns_freely()
+	var yaw := 0.0
+	var backwards := local_v.z > 0.5
+	if on_foot and pace > 0.5:
+		yaw = atan2(local_v.x, local_v.z) if backwards else atan2(-local_v.x, -local_v.z)
+	_yaw = lerp_angle(_yaw, yaw, 1.0 - exp(-10.0 * delta))
+	# The model faces +z and the player looks along -z. Lying down, it is on its front with its head forward.
+	var k := smoothstep(0.0, 1.0, _lie)
+	_body.basis = Basis(Vector3.RIGHT, -k * PI / 2.0) * Basis(Vector3.UP, PI + _yaw)
+	_body.position = Vector3(0.0, 0.16, 0.9) * k
+	if _lie == 0.0:
+		_body.scale.y = lerpf(0.7, 1.0, clampf((_player.head.position.y - 1.0) / 0.6, 0.0, 1.0))
+
+	if on_foot and pace > 0.5:
+		_play("run", (-1.0 if backwards else 1.0) * clampf(pace / RUN_SPEED, 0.5, 1.8))
+	elif on_foot or _player.prone:
+		_play("idle", 0.3 if _player.prone else 1.0)
+	else:
+		_play("air_jump", 1.0)
+
+
+func _play(clip: String, speed: float) -> void:
+	_anim.speed_scale = speed
+	if _anim.assigned_animation != clip:
+		_anim.play(clip, 0.15)
+</script>
+<script type="text/plain" id="gdPlayerScene">
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="ship_walker.gd" id="1"]
+[ext_resource type="Script" path="mannequin.gd" id="2"]
+
+[sub_resource type="CapsuleShape3D" id="Body"]
+radius = 0.4
+height = 1.8
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+script = ExtResource("1")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("Body")
+
+[node name="Head" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+
+[node name="Camera3D" type="Camera3D" parent="Head"]
+current = true
+near = 0.03
+far = 4000.0
+
+[node name="Mannequin" type="Node3D" parent="."]
+script = ExtResource("2")
+</script>
+<script type="text/plain" id="gdCredits">
+mannequiny.glb is "Mannequiny", the open 3D mannequin for Godot, by GDQuest and contributors
+(https://www.gdquest.com/). Character designed, rigged and animated by Luciano Munoz.
+Licence: Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Changed here: the fight animations were taken out to make the file smaller.
+Keep this credit if you ship the model in a game.
+</script>
+<script type="text/plain" id="gdBall">
+[gd_scene load_steps=5 format=3]
+
+[sub_resource type="PhysicsMaterial" id="Rubber"]
+friction = 0.7
+bounce = 0.75
+
+[sub_resource type="SphereShape3D" id="Shape"]
+radius = 0.12
+
+[sub_resource type="StandardMaterial3D" id="Red"]
+albedo_color = Color(1, 0.33, 0.25, 1)
+roughness = 0.8
+
+[sub_resource type="SphereMesh" id="Mesh"]
+material = SubResource("Red")
+radius = 0.12
+height = 0.24
+radial_segments = 24
+rings = 12
+
+[node name="Ball" type="RigidBody3D"]
+collision_mask = 3
+mass = 0.62
+physics_material_override = SubResource("Rubber")
+continuous_cd = true
+linear_damp_mode = 1
+angular_damp_mode = 1
+angular_damp = 0.4
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+shape = SubResource("Shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("Mesh")
+</script>
+<script type="text/plain" id="gdCrate">
+[gd_scene load_steps=4 format=3]
+
+[sub_resource type="BoxShape3D" id="Shape"]
+size = Vector3(0.8, 0.8, 0.8)
+
+[sub_resource type="StandardMaterial3D" id="Orange"]
+albedo_color = Color(0.9, 0.62, 0.3, 1)
+
+[sub_resource type="BoxMesh" id="Mesh"]
+material = SubResource("Orange")
+size = Vector3(0.8, 0.8, 0.8)
+
+[node name="Crate" type="RigidBody3D"]
+collision_mask = 3
+mass = 20.0
+
+[node name="Shape" type="CollisionShape3D" parent="."]
+shape = SubResource("Shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = SubResource("Mesh")
+</script>
+<script type="text/plain" id="gdShell">
+@tool
+extends RefCounted
+## Collects flat panels and turns them into one mesh and one solid body. Used by Room and Hallway.
+
+enum {FLOOR, WALL, CEILING, LAMP}
+
+static var _materials: Array[StandardMaterial3D] = []
+
+var _faces: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
+var _solid := PackedVector3Array()
+
+
+## Corners in order round the panel. It can be seen from both sides, and is solid from both sides.
+func panel(kind: int, a: Vector3, b: Vector3, c: Vector3, d: Vector3, seen := true, solid := true) -> void:
+	if seen:
+		_faces[kind].append_array([a, b, c, a, c, d])
+	if solid:
+		_solid.append_array([a, b, c, a, c, d])
+
+
+## Puts the result under `parent`, in place of what was built before.
+func build(parent: Node3D, floor_color: Color, wall_color: Color) -> void:
+	for old in parent.find_children("_built*", "", false, false):
+		parent.remove_child(old)
+		old.queue_free()
+	var mesh := ArrayMesh.new()
+	for kind in _faces.size():
+		if _faces[kind].is_empty():
+			continue
+		var normals := PackedVector3Array()
+		for i in range(0, _faces[kind].size(), 3):
+			var n: Vector3 = Plane(_faces[kind][i], _faces[kind][i + 1], _faces[kind][i + 2]).normal
+			normals.append_array([n, n, n])
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = _faces[kind]
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _material(kind, floor_color, wall_color))
+	var body := StaticBody3D.new()
+	body.name = "_built"
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	body.add_child(instance)
+	if not _solid.is_empty():
+		var shape := ConcavePolygonShape3D.new()
+		shape.backface_collision = true
+		shape.set_faces(_solid)
+		var collision := CollisionShape3D.new()
+		collision.shape = shape
+		body.add_child(collision)
+	parent.add_child(body)
+
+
+static func _material(kind: int, floor_color: Color, wall_color: Color) -> StandardMaterial3D:
+	var color: Color = [floor_color, wall_color, wall_color.darkened(0.25), Color(1, 0.97, 0.9)][kind]
+	for known in _materials:
+		if known.get_meta("kind") == kind and known.albedo_color == color:
+			return known
+	var material := StandardMaterial3D.new()
+	material.set_meta("kind", kind)
+	material.albedo_color = color
+	material.roughness = 0.9
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if kind == LAMP:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	else:
+		material.albedo_texture = _squares()
+		material.uv1_triplanar = true
+		material.uv1_scale = Vector3.ONE * 0.5
+	_materials.append(material)
+	return material
+
+
+## 1 m squares, so size and speed can be judged.
+static func _squares() -> ImageTexture:
+	var image := Image.create(128, 128, false, Image.FORMAT_RGB8)
+	image.fill(Color(0.95, 0.95, 0.95))
+	for i in 2:
+		image.fill_rect(Rect2i(i * 64, 0, 1, 128), Color(0.66, 0.66, 0.66))
+		image.fill_rect(Rect2i(0, i * 64, 128, 1), Color(0.66, 0.66, 0.66))
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+</script>
+<script type="text/plain" id="gdRoom">
+@tool
+class_name Room
+extends Node3D
+## A box room with a door in any side. Change it in the Inspector; move and turn it like any other node.
+## Its origin is the middle of the floor. Duplicate one (Ctrl+D) to add a room.
+
+const Shell = preload("shell.gd")
+
+## Length (x), height and width (z) inside, in metres.
+@export var size := Vector3(8, 3.2, 8):
+	set(value):
+		size = value.max(Vector3.ONE)
+		_changed()
+@export_group("Doors")
+@export var door_plus_x := false:
+	set(value):
+		door_plus_x = value
+		_changed()
+@export var door_minus_x := false:
+	set(value):
+		door_minus_x = value
+		_changed()
+@export var door_plus_z := false:
+	set(value):
+		door_plus_z = value
+		_changed()
+@export var door_minus_z := false:
+	set(value):
+		door_minus_z = value
+		_changed()
+## Width and height of the doors.
+@export var door_size := Vector2(2.4, 2.6):
+	set(value):
+		door_size = value
+		_changed()
+@export_group("Parts")
+@export var has_floor := true:
+	set(value):
+		has_floor = value
+		_changed()
+@export var has_ceiling := true:
+	set(value):
+		has_ceiling = value
+		_changed()
+@export var has_light := true:
+	set(value):
+		has_light = value
+		_changed()
+@export var floor_color := Color(0.42, 0.52, 0.6):
+	set(value):
+		floor_color = value
+		_changed()
+@export var wall_color := Color(0.78, 0.8, 0.84):
+	set(value):
+		wall_color = value
+		_changed()
+@export_group("Gravity")
+## The ship's baked gravity, for the button below.
+@export var gravity: GravityGrid
+@export_tool_button("Stand square to gravity") var _square_button = stand_square
+
+var _waiting := false
+
+
+func _ready() -> void:
+	set_notify_transform(Engine.is_editor_hint())
+	_build()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED:
+		_tell_hallways()
+
+
+func _changed() -> void:
+	if is_node_ready() and not _waiting:
+		_waiting = true
+		_build.call_deferred()
+		_tell_hallways()
+
+
+## Hallways that end at a door here follow it.
+func _tell_hallways() -> void:
+	if is_node_ready() and get_parent():
+		for other in get_parent().get_children():
+			if other is Hallway:
+				other.rebuild()
+
+
+## The open doors, in the parent's space: each at the middle of its sill, with z pointing out of the room.
+func doors() -> Array[Transform3D]:
+	var found: Array[Transform3D] = []
+	if door_plus_x:
+		found.append(transform * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(size.x / 2.0, 0, 0)))
+	if door_minus_x:
+		found.append(transform * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(-size.x / 2.0, 0, 0)))
+	if door_plus_z:
+		found.append(transform * Transform3D(Basis.IDENTITY, Vector3(0, 0, size.z / 2.0)))
+	if door_minus_z:
+		found.append(transform * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0, -size.z / 2.0)))
+	return found
+
+
+## Turns the room so that its floor is square to the pull at its middle.
+func stand_square() -> void:
+	if gravity == null or owner == null:
+		return
+	var ship: Transform3D = (owner as Node3D).global_transform
+	var pull: Vector3 = ship.basis * gravity.sample(ship.affine_inverse() * global_position)
+	if pull.length() < 0.01:
+		return
+	var up := -pull.normalized()
+	var x := global_basis.x.slide(up).normalized()
+	global_basis = Basis(x, up, x.cross(up))
+
+
+func _build() -> void:
+	_waiting = false
+	var shell := Shell.new()
+	var h := size / 2.0
+	var tall := size.y
+	if has_floor:
+		shell.panel(Shell.FLOOR, Vector3(-h.x, 0, -h.z), Vector3(h.x, 0, -h.z), Vector3(h.x, 0, h.z), Vector3(-h.x, 0, h.z))
+	if has_ceiling:
+		shell.panel(Shell.CEILING, Vector3(-h.x, tall, -h.z), Vector3(h.x, tall, -h.z), Vector3(h.x, tall, h.z), Vector3(-h.x, tall, h.z))
+		var y := tall - 0.02
+		shell.panel(Shell.LAMP, Vector3(-1, y, -1), Vector3(1, y, -1), Vector3(1, y, 1), Vector3(-1, y, 1), true, false)
+	_wall(shell, Vector3(h.x, 0, 0), Vector3.BACK, size.z, door_plus_x)
+	_wall(shell, Vector3(-h.x, 0, 0), Vector3.BACK, size.z, door_minus_x)
+	_wall(shell, Vector3(0, 0, h.z), Vector3.RIGHT, size.x, door_plus_z)
+	_wall(shell, Vector3(0, 0, -h.z), Vector3.RIGHT, size.x, door_minus_z)
+	shell.build(self, floor_color, wall_color)
+	if has_light:
+		var lamp := OmniLight3D.new()
+		lamp.position.y = tall * 0.75
+		lamp.omni_range = maxf(size.x, size.z) * 1.3
+		lamp.light_energy = 0.9
+		get_node("_built").add_child(lamp)
+
+
+func _wall(shell: Shell, foot: Vector3, along: Vector3, wide: float, door: bool) -> void:
+	if not door:
+		_piece(shell, foot, along, -wide / 2.0, wide / 2.0, 0.0, size.y)
+		return
+	var half: float = minf(door_size.x, wide) / 2.0
+	_piece(shell, foot, along, -wide / 2.0, -half, 0.0, size.y)
+	_piece(shell, foot, along, half, wide / 2.0, 0.0, size.y)
+	_piece(shell, foot, along, -half, half, minf(door_size.y, size.y), size.y)
+
+
+func _piece(shell: Shell, foot: Vector3, along: Vector3, from: float, to: float, low: float, high: float) -> void:
+	if to - from > 0.001 and high - low > 0.001:
+		shell.panel(Shell.WALL, foot + along * from + Vector3.UP * low, foot + along * to + Vector3.UP * low,
+				foot + along * to + Vector3.UP * high, foot + along * from + Vector3.UP * high)
+</script>
+<script type="text/plain" id="gdHallway">
+@tool
+class_name Hallway
+extends Path3D
+## A hallway, ramp or staircase along a path. Select it and drag its points in the 3D view: the floor, walls and
+## ceiling follow. Its sides stay in line with the ship's baked gravity all the way along, so the floor is level
+## across however the pull bends. An end left near a Room's open door joins it exactly. A point higher than the last makes a ramp, or a staircase with `stairs` on.
+
+const Shell = preload("shell.gd")
+const PIECE := 1.5              # longest piece between two cross-sections (m)
+const JOIN := 1.5               # an end this close to an open door joins it (m)
+
+## Width and height inside, in metres.
+@export var size := Vector2(2.4, 2.6):
+	set(value):
+		size = value.max(Vector2(0.5, 0.5))
+		rebuild()
+## Steps instead of a smooth ramp. They are only for show: feet follow the slope.
+@export var stairs := false:
+	set(value):
+		stairs = value
+		rebuild()
+@export var step_height := 0.18:
+	set(value):
+		step_height = maxf(value, 0.05)
+		rebuild()
+@export_group("Parts")
+@export var left_wall := true:
+	set(value):
+		left_wall = value
+		rebuild()
+@export var right_wall := true:
+	set(value):
+		right_wall = value
+		rebuild()
+@export var has_ceiling := true:
+	set(value):
+		has_ceiling = value
+		rebuild()
+@export var floor_color := Color(0.5, 0.56, 0.6):
+	set(value):
+		floor_color = value
+		rebuild()
+@export var wall_color := Color(0.7, 0.74, 0.8):
+	set(value):
+		wall_color = value
+		rebuild()
+@export_group("Gravity")
+## The ship's baked gravity. Empty: up is this node's own up.
+@export var gravity: GravityGrid:
+	set(value):
+		gravity = value
+		rebuild()
+
+var _waiting := false
+
+
+func _ready() -> void:
+	curve_changed.connect(rebuild)
+	set_notify_transform(Engine.is_editor_hint())
+	_build()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED:
+		rebuild()
+
+
+## Builds the hallway again, once, at the end of the frame.
+func rebuild() -> void:
+	if is_node_ready() and not _waiting:
+		_waiting = true
+		_build.call_deferred()
+
+
+## Up at a point, all in this node's own space.
+func _up_at(point: Vector3) -> Vector3:
+	if gravity == null or owner == null:
+		return Vector3.UP
+	var to_ship: Transform3D = (owner as Node3D).global_transform.affine_inverse() * global_transform
+	var pull: Vector3 = to_ship.basis.inverse() * gravity.sample(to_ship * point)
+	return -pull.normalized() if pull.length() > 0.01 else Vector3.UP
+
+
+## The open door of a Room beside this node that an end belongs to, in this node's own space, or null.
+## Its z points out of the room, and its scale holds half the door's width and its height.
+func _door_near(point: Vector3) -> Variant:
+	var best: Variant = null
+	var reach := JOIN
+	if get_parent():
+		for room in get_parent().get_children():
+			if room is Room:
+				for door: Transform3D in room.doors():
+					var there: Transform3D = transform.affine_inverse() * door
+					if there.origin.distance_to(point) < reach:
+						reach = there.origin.distance_to(point)
+						best = there.scaled_local(Vector3(room.door_size.x / 2.0, room.door_size.y, 1.0))
+	return best
+
+
+func _build() -> void:
+	_waiting = false
+	var shell := Shell.new()
+	var path := PackedVector3Array()
+	var start: Variant = null
+	var end: Variant = null
+	if curve and curve.point_count > 1:
+		var bends := curve.tessellate(5, 2.0)
+		start = _door_near(bends[0])
+		end = _door_near(bends[-1])
+		if start:
+			bends[0] = start.origin
+		if end:
+			bends[-1] = end.origin
+		for i in bends.size() - 1:
+			var pieces := maxi(1, ceili(bends[i].distance_to(bends[i + 1]) / PIECE))
+			for k in pieces:
+				path.append(bends[i].lerp(bends[i + 1], float(k) / pieces))
+		path.append(bends[-1])
+	var tops: Array[Vector3] = []       # from the floor to the ceiling
+	var rights: Array[Vector3] = []
+	for i in path.size():
+		var up := _up_at(path[i])
+		var before: Vector3 = (path[i] - path[maxi(i - 1, 0)]).slide(up).normalized()
+		var after: Vector3 = (path[mini(i + 1, path.size() - 1)] - path[i]).slide(up).normalized()
+		var ahead := (before + after).normalized()
+		var side: Vector3 = ahead.cross(up) * size.x / 2.0
+		if before != Vector3.ZERO and after != Vector3.ZERO:
+			side /= maxf(ahead.dot(after), 0.5)        # keeps the width round a corner
+		tops.append(up * size.y)
+		rights.append(side)
+	if start:
+		tops[0] = start.basis.y
+		rights[0] = -start.basis.x
+	if end:
+		tops[-1] = end.basis.y
+		rights[-1] = end.basis.x
+	for i in path.size() - 1:
+		_piece(shell, path[i], path[i + 1], rights[i], rights[i + 1], tops[i], tops[i + 1], i % 2 == 0)
+	shell.build(self, floor_color, wall_color)
+
+
+func _piece(shell: Shell, a: Vector3, b: Vector3, ra: Vector3, rb: Vector3, ha: Vector3, hb: Vector3, lamp: bool) -> void:
+	var up := (ha + hb).normalized()
+	var rise: float = (b - a).dot(up)
+	var steps := roundi(absf(rise) / step_height) if stairs else 0
+	shell.panel(Shell.FLOOR, a - ra, a + ra, b + rb, b - rb, steps == 0)
+	for k in steps:
+		var t0 := float(k) / steps
+		var t1 := float(k + 1) / steps
+		var p := a.lerp(b, t0)
+		var q := a.lerp(b, t1)
+		var rp := ra.lerp(rb, t0)
+		var rq := ra.lerp(rb, t1)
+		var drop: Vector3 = up * rise / steps
+		if rise > 0.0:
+			shell.panel(Shell.FLOOR, p - rp, p + rp, q + rq - drop, q - rq - drop, true, false)
+			shell.panel(Shell.WALL, q - rq - drop, q + rq - drop, q + rq, q - rq, true, false)
+		else:
+			shell.panel(Shell.WALL, p - rp, p + rp, p + rp + drop, p - rp + drop, true, false)
+			shell.panel(Shell.FLOOR, p - rp + drop, p + rp + drop, q + rq, q - rq, true, false)
+	var skirt: Vector3 = -up * absf(rise) / steps if steps else Vector3.ZERO   # walls reach down behind the steps
+	if left_wall:
+		shell.panel(Shell.WALL, a - ra + skirt, b - rb + skirt, b - rb + hb, a - ra + ha)
+	if right_wall:
+		shell.panel(Shell.WALL, a + ra + skirt, b + rb + skirt, b + rb + hb, a + ra + ha)
+	if has_ceiling:
+		shell.panel(Shell.CEILING, a - ra + ha, a + ra + ha, b + rb + hb, b - rb + hb)
+		if lamp:
+			var da := ha * 0.99
+			var db := hb * 0.99
+			shell.panel(Shell.LAMP, a - ra * 0.12 + da, a + ra * 0.12 + da, b + rb * 0.12 + db, b - rb * 0.12 + db, true, false)
 </script>
 <script type="text/plain" id="gdReadme">
 Baked ship gravity for Godot 4, from Gravity Emitter Bench
@@ -671,12 +1708,32 @@ Baked ship gravity for Godot 4, from Gravity Emitter Bench
 
 TRY IT
 1. Unzip this folder, then in Godot's Project Manager choose Import and pick project.godot.
-2. Press F5. You start on the deck with some crates.
-3. Keys: 1 gravity off, 2 charge up, 3 on, WASD move, Space jump, F fly through
-   walls, C drop a crate, V show or hide the arrows.
-   Arrows: red under 0.15 g, blue light, green 0.8 to 1.2 g, yellow heavy.
-The hull here is only a box with the size you typed in the bench.
+2. Press F5, which runs {{START}}. The keys are on screen; controllers work too.
+3. In the air nothing turns you but you: look to turn the whole body, as far as you like,
+   and roll with Q and E (LB and RB). Land more than 20 degrees from upright side to side,
+   or 45 front to back, and you fall over; hold Space (A) to get up. Lean is measured from
+   the deck, and standing upright along the pull always counts as upright.
+4. T (right stick click) switches between first and third person.
+   Arrows (V): red under 0.15 g, blue light, green 0.8 to 1.2 g, yellow heavy.
+The hull here is only a box with the size you typed in the bench. Every figure for the
+player is in the Inspector: open player/player.tscn and select Player.
 
+{{HALLWAYS
+CHANGE THE HALLWAYS
+Open hallway_scene.tscn. Everything is under the Interior node.
+- Hallway, ramp or stairs: select it and drag its points in the 3D view. The floor, walls
+  and ceiling follow and stay square to the gravity. Add a point with the Add Point button
+  above the view. In the Inspector set its size, turn stairs on or off, or take out a wall
+  or the ceiling.
+- Room: move it like any node. In the Inspector set its size and which sides have doors.
+  "Stand square to gravity" levels its floor where it is now.
+- New ones: Ctrl+D copies a room. For a hallway, also right-click its Curve in the Inspector
+  and choose Make Unique, or the copy and the original will bend together.
+- The ship's origin must stay the scene's origin. To use the level in your game, right-click
+  Interior and choose Save Branch as Scene, and copy the interior folder along with
+  ship_gravity.
+
+HALLWAYS}}
 USE IT IN YOUR GAME
 1. Copy the ship_gravity folder into your project. For a second ship design, put
    its two files (.tres and .tscn) in that same folder; both share the scripts.
@@ -892,6 +1949,76 @@ function gridError(B,S,ship){ // furthest the baked grid gets from the exact fie
   for(let i=1;i<=4000;i++){const x=ship.x+ship.w*(fr(i*.8191725134)-.5),y=ship.y+ship.h*(fr(i*.6710436067)-.5),z=ship.z+ship.d*(fr(i*.5497004779)-.5),b=gridAt(B,x,y,z),g=fieldAt(S,x,y,z);
     e=Math.max(e,Math.hypot(b[0]-g[0],b[1]-g[1],b[2]-g[2])/G0);}
   return e;
+}
+function planInterior(S,ems,ship,D,z,o){ // tries a few places to start from when the first leaves little room
+  let best=null;const tried=[];
+  for(let n=0;n<7&&(!best||best.rooms.length<12);n++){const P=layRooms(S,ems,ship,D,z,o,tried);if(!P)break;if(!best||P.rooms.length>best.rooms.length)best=P;}
+  return best||{rooms:[],halls:[],stairs:0,levels:0};
+}
+function layRooms(S,ems,ship,D,z,o,tried){ // rooms on the decks, joined by hallways that follow them and by stairs between levels
+  D={gmin:D.gmin*.8,gmax:D.gmax*1.15,H:D.H}; // a little slack past the auto deck limits joins up patches that would be cut off
+  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],add=(a,b,k)=>[a[0]+b[0]*k,a[1]+b[1]*k,a[2]+b[2]*k],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],len=a=>Math.hypot(a[0],a[1],a[2]),unit=a=>{const l=len(a)||1;return [a[0]/l,a[1]/l,a[2]/l];},
+    cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],flat=(v,n)=>unit(add(v,n,-dot(v,n)));
+  const size=8,tall=Math.min(3.2,D.H-.5),door=[2.4,Math.min(2.6,tall-.2)],run=Math.max(9,Math.ceil(D.H/.55)),pitch=[size+run,size+5],c=[ship.x,ship.y,ship.z],half=[ship.w/2,ship.h/2,ship.d/2];
+  const pull=p=>{const g=fieldAt(S,p[0],p[1],p[2]);return [g[0],g[1],g[2]];},up=p=>unit(pull(p).map(v=>-v)),pot=p=>potAt(S,p[0],p[1],p[2]);
+  const rods=ems.flatMap(e=>elemPoints(e,2,160,.5)),clear=(p,r)=>p.every((v,i)=>Math.abs(v-c[i])<half[i]-r)&&rods.every(q=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])>r+1.5),live=p=>{const m=len(pull(p))/G0;return m>=D.gmin&&m<=D.gmax;};
+  const onto=(p,L)=>{for(let i=0;i<6;i++){const g=pull(p),m=dot(g,g);if(!m)return p;p=add(p,g,(pot(p)-L)/m);}return p;}; // along the pull to the deck with potential L (g = -grad of the potential)
+  const walk=(p,d,L,far)=>{const out=[p],n=Math.ceil(far);for(let i=0;i<n;i++){const u=up(p);d=flat(d,u);p=onto(add(p,d,far/n),L);if(!live(p))return null;out.push(p);}return {path:out,end:p,dir:flat(d,up(p))};};
+  // start at the deck box if it is livable and clear, otherwise at the nearest place that is
+  let start=null,bd=Infinity;const fr=v=>v-Math.floor(v),mid=[z.x,z.y,z.z];
+  for(let i=0;i<=6000;i++){const p=i?[c[0]+ship.w*(fr(i*.8191725134)-.5),c[1]+ship.h*(fr(i*.6710436067)-.5),c[2]+ship.d*(fr(i*.5497004779)-.5)]:mid,d=len(sub(p,mid));if(d<bd&&live(p)&&tried.every(q=>len(sub(p,q))>12)&&clear(add(p,up(p),tall/2),size*.6)){bd=d;start=p;}if(i===0&&start)break;}
+  if(!start)return null;tried.push(start);
+  // the ship axis that lies flattest on the decks gives the rooms their heading
+  const u0=up(start),ax=[[1,0,0],[0,0,1],[0,1,0]].reduce((a,b)=>Math.abs(dot(u0,b))<Math.abs(dot(u0,a))-.3?b:a);
+  const LV=deckLevels(S,D,start,2*Math.max(...half)).sort((a,b)=>a-b),L0=pot(start);let k0=0;LV.forEach((L,i)=>{if(Math.abs(L-L0)<Math.abs(LV[k0]-L0))k0=i;});
+  const rooms=[],halls=[],frame=p=>{const u=up(p);if(Math.abs(dot(u,ax))>.93)return null;const x=flat(ax,u);return {u,x,z:cross(x,u)};};
+  const fits=p=>{const f=frame(p);if(!f)return false;
+    for(const a of[-1,0,1])for(const b of[-1,0,1])for(const h of[.2,tall]){const q=add(add(add(p,f.x,a*size/2),f.z,b*size/2),f.u,h);if(!clear(q,.8)||!live(q)&&!(h===tall&&len(pull(q))/G0>.5*D.gmin))return false;}
+    return rooms.every(r=>{const d=sub(r.p,p),h=Math.abs(dot(d,f.u));return Math.abs(dot(d,f.x))>size+1.5||Math.abs(dot(d,f.z))>size+1.5||h>tall+.3;});};
+  const inRoom=(p,skip)=>rooms.some(r=>{if(skip.includes(r))return false;const d=sub(p,r.p),h=dot(d,r.f.u);return Math.abs(dot(d,r.f.x))<size/2+1.5&&Math.abs(dot(d,r.f.z))<size/2+1.5&&h>-door[1]-.2&&h<tall+.2;});
+  const put=(p,i,j,k)=>{const r={p,i,j,k,f:frame(p),doors:{}};rooms.push(r);return r;};
+  const sideOf=(r,to)=>{const d=sub(to,r.p),a=dot(d,r.f.x),b=dot(d,r.f.z);return Math.abs(a)>Math.abs(b)?(a>0?'+x':'-x'):(b>0?'+z':'-z');};
+  const axisOf=(r,s)=>s[1]==='x'?r.f.x.map(v=>s[0]==='+'?v:-v):r.f.z.map(v=>s[0]==='+'?v:-v),doorAt=(r,s)=>add(r.p,axisOf(r,s),size/2);
+  const thin=pts=>{if(pts.length<3)return pts;const a=pts[0],b=pts[pts.length-1],d=unit(sub(b,a));let w=0,m=0;pts.forEach((p,i)=>{const q=sub(p,a),e=len(add(q,d,-dot(q,d)));if(e>w){w=e;m=i;}});return w<.06?[a,b]:thin(pts.slice(0,m+1)).slice(0,-1).concat(thin(pts.slice(m)));};
+  const stairSlot=(i,j,k)=>(((i+j+k)%3)+3)%3===0; // never the same slot on two neighbouring levels
+  const join=(A,B,path,stairs)=>{const s=sideOf(A,B.p),t=sideOf(B,A.p);if(A.doors[s]||B.doors[t])return false;
+    const a=doorAt(A,s),b=doorAt(B,t),da=axisOf(A,s),db=axisOf(B,t);if(dot(unit(sub(b,a)),da)<.6||dot(unit(sub(a,b)),db)<.6)return false;
+    let pts;
+    if(stairs){const p=add(a,da,1),q=add(b,db,1),r=Math.abs(dot(sub(q,p),unit(add(A.f.u,B.f.u,1)))),l=len(sub(q,p));if(r/Math.sqrt(Math.max(l*l-r*r,.01))>.75)return false;pts=[a,p,q,b];}
+    else{const m=path.filter(p=>dot(sub(p,a),da)>=0&&dot(sub(p,b),db)>=0),n=m.length-1;if(n<2)return false; // the deck's own curve, eased to meet the flat floor of each room
+      const ea=sub(a,m[0]),eb=sub(b,m[n]);pts=thin(m.map((p,i)=>add(add(p,ea,1-i/n),eb,i/n)));}
+    for(let n=0;n<pts.length-1;n++)for(let t2=0;t2<=1;t2+=.1){const p=add(pts[n],sub(pts[n+1],pts[n]),t2);if(!clear(add(p,up(p),door[1]/2),1.9)||inRoom(p,[A,B]))return false;}
+    A.doors[s]=B.doors[t]=true;halls.push({a:A,b:B,pts,stairs});return true;};
+  const first=fits(start)?put(start,0,0,k0):null;if(!first)return {rooms:[],halls:[],stairs:0,levels:0};
+  let nStairs=0;
+  for(let n=0;n<rooms.length;n++){const A=rooms[n];
+    for(const [di,dj] of[[1,0],[0,1],[-1,0],[0,-1]]){
+      const d=A.f[di?'x':'z'].map(v=>v*(di+dj)),w=walk(A.p,d,LV[A.k],pitch[di?0:1]),slot=di?Math.min(A.i,A.i+di):0;if(!w)continue;
+      const go=(k,stairs)=>{const p=k===A.k?w.end:onto(w.end,LV[k]);if(!live(p))return;
+        let B=rooms.find(r=>r.k===k&&len(sub(r.p,p))<2.5);const made=!B;
+        if(made){if(rooms.length>=o.max||!fits(p))return;B=put(p,A.i+di,A.j+dj,k);}
+        if(halls.some(h=>h.a===A&&h.b===B||h.a===B&&h.b===A))return;
+        if(join(A,B,w.path,stairs)){if(stairs)nStairs++;}else if(made)rooms.pop();};
+      if(di){ // stairs rise toward the bow from slot (i) on level k; that slot holds no hallway on either level
+        const up1=stairSlot(slot,A.j,A.k)&&A.k+1<LV.length,dn1=A.k>0&&stairSlot(slot,A.j,A.k-1);
+        if(di>0&&up1)go(A.k+1,true);else if(di<0&&dn1)go(A.k-1,true);
+        else if(!up1&&!dn1)go(A.k,false);
+      }else go(A.k,false);
+    }}
+  const used=rooms.filter(r=>Object.keys(r.doors).length);
+  return {rooms:used.length?used:[first],halls,stairs:nStairs,levels:new Set((used.length?used:[first]).map(r=>r.k)).size,low:Math.min(...rooms.map(r=>r.k)),size:[size,tall,size],door};
+}
+
+function interiorNodes(P){ // the rooms and hallways as text for a Godot scene: [sub resources, nodes]
+  const f=v=>{const t=+(+v).toFixed(4);return String(t===0?0:t);},count={};let sub='',out='[node name="Interior" type="Node3D" parent="."]\n\n';
+  const ids=new Map();
+  for(const r of P.rooms){const d=count[r.k]=(count[r.k]||0)+1,name='Deck'+(r.k-P.low+1)+'Room'+d,{x,u,z}=r.f;ids.set(r,name);
+    out+='[node name="'+name+'" type="Node3D" parent="Interior"]\ntransform = Transform3D('+[x[0],u[0],z[0],x[1],u[1],z[1],x[2],u[2],z[2],...r.p].map(f).join(', ')+')\nscript = ExtResource("room")\nsize = Vector3('+P.size.map(f).join(', ')+')\n'
+      +[['+x','door_plus_x'],['-x','door_minus_x'],['+z','door_plus_z'],['-z','door_minus_z']].filter(q=>r.doors[q[0]]).map(q=>q[1]+' = true\n').join('')+'door_size = Vector2('+P.door.map(f).join(', ')+')\ngravity = ExtResource("grid")\n\n';}
+  P.halls.forEach((h,i)=>{
+    sub+='[sub_resource type="Curve3D" id="path'+i+'"]\n_data = {\n"points": PackedVector3Array('+h.pts.map(p=>'0, 0, 0, 0, 0, 0, '+p.map(f).join(', ')).join(', ')+'),\n"tilts": PackedFloat32Array('+h.pts.map(()=>0).join(', ')+')\n}\npoint_count = '+h.pts.length+'\n\n';
+    out+='[node name="'+(h.stairs?(i%2?'Ramp':'Stairs'):'Hallway')+(i+1)+'" type="Path3D" parent="Interior"]\ncurve = SubResource("path'+i+'")\nscript = ExtResource("hallway")\nsize = Vector2('+P.door.map(f).join(', ')+')\n'+(h.stairs&&!(i%2)?'stairs = true\n':'')+'gravity = ExtResource("grid")\n\n';});
+  return [sub,out];
 }
 //</core>
 
@@ -1515,7 +2642,7 @@ function zipStore(files){ // plain uncompressed zip
   const T=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[n]=c;}
   const crc=b=>{let c=-1;for(let i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return(c^-1)>>>0;},enc=new TextEncoder(),parts=[],cd=[];let off=0;
   const hdr=(sig,extra,name,c,len,tail)=>{const b=new Uint8Array(extra+name.length+(tail?tail.length:0)),v=new DataView(b.buffer);v.setUint32(0,sig,true);return [b,v];};
-  for(const[name,text]of files){const nm=enc.encode(name),data=enc.encode(text),c=crc(data);
+  for(const[name,text]of files){const nm=enc.encode(name),data=typeof text==='string'?enc.encode(text):text,c=crc(data);
     const l=new Uint8Array(30+nm.length),lv=new DataView(l.buffer);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x800,true);lv.setUint32(14,c,true);lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,nm.length,true);l.set(nm,30);
     const d=new Uint8Array(46+nm.length),dv=new DataView(d.buffer);dv.setUint32(0,0x02014b50,true);dv.setUint16(4,20,true);dv.setUint16(6,20,true);dv.setUint16(8,0x800,true);dv.setUint32(16,c,true);dv.setUint32(20,data.length,true);dv.setUint32(24,data.length,true);dv.setUint16(28,nm.length,true);dv.setUint32(42,off,true);d.set(nm,46);
     parts.push(l,data);cd.push(d);off+=l.length+data.length;}
@@ -1530,29 +2657,45 @@ $('exp').addEventListener('click',()=>{
 
 // ---------- export: baked gravity grid for Godot 4 ----------
 function b64bytes(b){let t='';for(let i=0;i<b.length;i+=0x6000)t+=btoa(String.fromCharCode.apply(null,b.subarray(i,i+0x6000)));return t;} // 0x6000 is a multiple of 3, so the pieces join
-function buildBake(){
+function buildBake(hallways,model){
   const o=state.bake,ship=shipOf(),z=state.zone,SS=buildSamples(state.em),B=bakeGrid(SS,ship,{margin:o.margin,cut:o.cut,n:o.n,fade:2}),err=[gridError(B,SS,z),gridError(B,SS,ship)];
   const f=v=>String(+(+v).toFixed(5)),v3=(a,b,c)=>'Vector3('+f(a)+', '+f(b)+', '+f(c)+')',src=id=>$(id).textContent.replace(/^\n/,'');
   const stem=fileStem().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').replace(/_gravity$/,'')||'ship',ext=B.size.map(n=>(n-1)*B.step),mid=B.origin.map((v,i)=>v+ext[i]/2),res='ship_gravity/'+stem+'_gravity';
   const tres='[gd_resource type="Resource" script_class="GravityGrid" load_steps=2 format=4]\n\n[ext_resource type="Script" path="gravity_grid.gd" id="1"]\n\n[resource]\nscript = ExtResource("1")\nsize = Vector3i('+B.size.join(', ')+')\norigin = '+v3(...B.origin)+'\nspacing = '+String(+B.step.toFixed(7))+'\ndata = PackedByteArray("'+b64bytes(new Uint8Array(B.data.buffer))+'")\n';
   const tscn='[gd_scene load_steps=4 format=3]\n\n[ext_resource type="Script" path="ship_gravity.gd" id="1"]\n[ext_resource type="Resource" path="'+stem+'_gravity.tres" id="2"]\n\n[sub_resource type="BoxShape3D" id="Bounds"]\nsize = '+v3(...ext)+'\n\n[node name="ShipGravity" type="Area3D"]\nmonitorable = false\nscript = ExtResource("1")\ngrid = ExtResource("2")\n\n[node name="Bounds" type="CollisionShape3D" parent="."]\ntransform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, '+mid.map(f).join(', ')+')\nshape = SubResource("Bounds")\n';
-  const test='[gd_scene load_steps=6 format=3]\n\n[ext_resource type="Script" path="test_scene.gd" id="1"]\n[ext_resource type="Script" path="test_player.gd" id="2"]\n[ext_resource type="PackedScene" path="'+res+'.tscn" id="3"]\n\n[sub_resource type="CapsuleShape3D" id="Body"]\nradius = 0.35\nheight = 1.8\n\n[sub_resource type="Environment" id="Env"]\nbackground_mode = 1\nbackground_color = Color(0.03, 0.04, 0.07, 1)\nambient_light_source = 2\nambient_light_color = Color(0.7, 0.78, 0.9, 1)\nambient_light_energy = 0.6\n\n'
-    +'[node name="Test" type="Node3D"]\nscript = ExtResource("1")\nship_center = '+v3(ship.x,ship.y,ship.z)+'\nship_size = '+v3(ship.w,ship.h,ship.d)+'\ndeck_center = '+v3(z.x,z.y,z.z)+'\ndeck_size = '+v3(z.w,z.h,z.d)+'\ndeck_down = '+v3(...DOWN[z.down])+'\n\n[node name="ShipGravity" parent="." instance=ExtResource("3")]\n\n'
-    +'[node name="Player" type="CharacterBody3D" parent="."]\nscript = ExtResource("2")\n\n[node name="Shape" type="CollisionShape3D" parent="Player"]\nshape = SubResource("Body")\n\n[node name="Camera" type="Camera3D" parent="Player"]\ntransform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 0)\nfov = 80.0\nfar = '+f(Math.max(1000,4*Math.max(...ext)))+'\n\n'
-    +'[node name="Arrows" type="MultiMeshInstance3D" parent="."]\n\n[node name="Light" type="DirectionalLight3D" parent="."]\ntransform = Transform3D(0.8, -0.36, 0.48, 0, 0.8, 0.6, -0.6, -0.48, 0.64, 0, 0, 0)\n\n[node name="Environment" type="WorldEnvironment" parent="."]\nenvironment = SubResource("Env")\n\n'
-    +'[node name="Hud" type="CanvasLayer" parent="."]\n\n[node name="Label" type="Label" parent="Hud"]\noffset_left = 16.0\noffset_top = 12.0\n';
-  const project='config_version=5\n\n[application]\n\nconfig/name="Ship gravity test ('+stem+')"\nrun/main_scene="res://test_scene.tscn"\nconfig/features=PackedStringArray("4.7")\n\n[display]\n\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\nwindow/stretch/mode="canvas_items"\n\n[physics]\n\n3d/physics_engine="Jolt Physics"\n3d/default_gravity=0.0\n';
+  const P=hallways?planInterior(SS,state.em,ship,state.decks,z,{max:60}):null,IN=P&&P.rooms.length?interiorNodes(P):null;
+  const scene=inner=>{const r=inner&&P.rooms[0],at=r?r.p.map((v,i)=>v+r.f.u[i]*.1+r.f.z[i]*2):[0,0,0],x=r?r.f.x:[1,0,0],u=r?r.f.u:[0,1,0],q=r?r.f.z:[0,0,1];
+    return '[gd_scene format=3]\n\n[ext_resource type="Script" path="test_scene.gd" id="1"]\n[ext_resource type="PackedScene" path="player/player.tscn" id="2"]\n[ext_resource type="PackedScene" path="'+res+'.tscn" id="3"]\n'
+    +(inner?'[ext_resource type="Script" path="interior/room.gd" id="room"]\n[ext_resource type="Script" path="interior/hallway.gd" id="hallway"]\n[ext_resource type="Resource" path="'+res+'.tres" id="grid"]\n[ext_resource type="PackedScene" path="props/ball.tscn" id="ball"]\n[ext_resource type="PackedScene" path="props/crate.tscn" id="crate"]\n':'')
+    +'\n'+(inner?IN[0]:'')+'[sub_resource type="Environment" id="Env"]\nbackground_mode = 1\nbackground_color = Color(0.03, 0.04, 0.07, 1)\nambient_light_source = 2\nambient_light_color = Color(0.7, 0.78, 0.9, 1)\nambient_light_energy = 0.6\n\n'
+    +'[node name="'+(inner?'HallwayScene':'Test')+'" type="Node3D"]\nscript = ExtResource("1")\nship_center = '+v3(ship.x,ship.y,ship.z)+'\nship_size = '+v3(ship.w,ship.h,ship.d)+'\ndeck_center = '+v3(z.x,z.y,z.z)+'\ndeck_size = '+v3(z.w,z.h,z.d)+'\ndeck_down = '+v3(...DOWN[z.down])+(inner?'\nopen_deck = false':'')+'\n\n[node name="ShipGravity" parent="." instance=ExtResource("3")]\n\n'
+    +'[node name="Player" parent="." instance=ExtResource("2")]\ntransform = Transform3D('+[x[0],u[0],q[0],x[1],u[1],q[1],x[2],u[2],q[2],...at].map(f).join(', ')+')\n\n'
+    +'[node name="Arrows" type="MultiMeshInstance3D" parent="."]\n'+(inner?'visible = false\n':'')+'\n[node name="Light" type="DirectionalLight3D" parent="."]\ntransform = Transform3D(0.8, -0.36, 0.48, 0, 0.8, 0.6, -0.6, -0.48, 0.64, 0, 0, 0)\n'+(inner?'light_energy = 0.35\n':'')+'\n[node name="Environment" type="WorldEnvironment" parent="."]\nenvironment = SubResource("Env")\n\n'
+    +'[node name="Hud" type="CanvasLayer" parent="."]\n\n[node name="Label" type="Label" parent="Hud"]\noffset_left = 16.0\noffset_top = 12.0\ntheme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)\ntheme_override_constants/outline_size = 6\n\n'
+    +(inner?IN[1]+'[node name="Props" type="Node3D" parent="."]\n\n'+[['Ball','ball',1.5,-1],['Ball2','ball',2.2,.4],['Crate','crate',-2.2,-2.2],['Crate2','crate',-3.2,-2.2]].map(k=>'[node name="'+k[0]+'" parent="Props" instance=ExtResource("'+k[1]+'")]\ntransform = Transform3D('+[x[0],u[0],q[0],x[1],u[1],q[1],x[2],u[2],q[2],...r.p.map((v,i)=>v+u[i]*.6+x[i]*k[2]+q[i]*k[3])].map(f).join(', ')+')\n').join('\n'):'');};
+  const project='config_version=5\n\n[application]\n\nconfig/name="Ship gravity test ('+stem+')"\nrun/main_scene="res://'+(IN?'hallway_scene':'test_scene')+'.tscn"\nconfig/features=PackedStringArray("4.7")\n\n[display]\n\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\nwindow/stretch/mode="canvas_items"\n\n[physics]\n\n3d/physics_engine="Jolt Physics"\n3d/default_gravity=0.0\ncommon/physics_interpolation=true\n';
   const sum='Ship box '+ship.w+' x '+ship.h+' x '+ship.d+' m. Grid '+B.size.join(' x ')+' points, '+B.step.toFixed(2)+' m apart. It reaches at most '+o.margin+' m outside the\nship and is trimmed from the outside where gravity is under '+o.cut+' g.';
-  return {B,err,stem,files:[['project.godot',project],['test_scene.tscn',test],['test_scene.gd',src('gdTest')],['test_player.gd',src('gdPlayer')],['README.txt',src('gdReadme').replace('{{SUMMARY}}',sum).replace(/\{\{STEM\}\}/g,stem)],
+  const readme=src('gdReadme').replace('{{SUMMARY}}',sum).replace(/\{\{STEM\}\}/g,stem).replace(/\{\{HALLWAYS\n([\s\S]*?)HALLWAYS\}\}\n/,IN?'$1':'').replace('{{START}}',IN?'hallway_scene.tscn':'test_scene.tscn');
+  return {B,err,stem,P,files:[['project.godot',project],...(IN?[['hallway_scene.tscn',scene(true)]]:[]),['test_scene.tscn',scene(false)],['test_scene.gd',src('gdTest')],['README.txt',readme],
+    ['player/ship_walker.gd',src('gdWalker')],['player/controls.gd',src('gdControls')],['player/mannequin.gd',src('gdMannequin')],['player/player.tscn',src('gdPlayerScene')],['player/CREDITS.txt',src('gdCredits')],...(model?[['player/mannequiny.glb',model]]:[]),
+    ['props/ball.tscn',src('gdBall')],['props/crate.tscn',src('gdCrate')],...(IN?[['interior/shell.gd',src('gdShell')],['interior/room.gd',src('gdRoom')],['interior/hallway.gd',src('gdHallway')]]:[]),
     ['ship_gravity/gravity_grid.gd',src('gdGrid')],['ship_gravity/ship_gravity.gd',src('gdShip')],[res+'.tres',tres],[res+'.tscn',tscn]]};
 }
-$('bExp').addEventListener('click',()=>{
-  $('bMsg').textContent='Baking the grid…';$('bExp').disabled=true;
-  setTimeout(()=>{try{
-    const r=buildBake(),e=r.err,blob=zipStore(r.files.map(q=>[r.stem+'_gravity_test/'+q[0],q[1]])),n=v=>v<.001?'0.001':v.toFixed(3);
-    saveFile(r.stem+'-godot-baked.zip',blob,t=>{$('bMsg').textContent=t;},r.B.size.join(' × ')+' points, '+(blob.size/1048576).toFixed(1)+' MB. Compared with the simulator it is within '+n(e[0])+' g on the decks (green box) and within '+n(e[1])+' g at the worst spot in the ship.'+(e[0]>.03?' More grid points will bring it closer.':''));
-  }catch(err){$('bMsg').textContent='The grid could not be baked: '+err.message;}$('bExp').disabled=false;},30);
-});
+function loadModel(){ // the mannequin for the test player, fetched only when something is exported
+  return new Promise((ok,no)=>{const done=()=>ok(Uint8Array.from(atob(window.MANNEQUIN),c=>c.charCodeAt(0)));if(window.MANNEQUIN)return done();
+    const s=document.createElement('script');s.src='lib/mannequin.js';s.onload=done;s.onerror=()=>no(new Error('lib/mannequin.js did not load'));document.head.appendChild(s);});
+}
+function bakeExport(hallways){
+  const btns=[$('bExp'),$('hExp')];$('bMsg').textContent=hallways?'Baking the grid and laying out hallways…':'Baking the grid…';btns.forEach(b=>b.disabled=true);
+  setTimeout(async()=>{try{
+    const r=buildBake(hallways,await loadModel()),e=r.err,P=r.P,n=v=>v<.001?'0.001':v.toFixed(3);
+    if(hallways&&P.halls.length<1){$('bMsg').textContent='No hallways fit here. They need livable gravity (see Auto decks) across at least two 8 m rooms inside the ship box. Try a bigger ship box or a wider gravity range, or use the other button.';btns.forEach(b=>b.disabled=false);return;}
+    const blob=zipStore(r.files.map(q=>[r.stem+'_gravity_test/'+q[0],q[1]])),s=P?P.halls.filter(h=>h.stairs).length:0;
+    saveFile(r.stem+(hallways?'-godot-hallways.zip':'-godot-baked.zip'),blob,t=>{$('bMsg').textContent=t;},(hallways?P.rooms.length+' rooms, '+(P.halls.length-s)+' hallways and '+s+' ramps or stairs on '+P.levels+' deck level'+(P.levels>1?'s':'')+'. ':'')+r.B.size.join(' × ')+' points, '+(blob.size/1048576).toFixed(1)+' MB. Compared with the simulator it is within '+n(e[0])+' g on the decks (green box) and within '+n(e[1])+' g at the worst spot in the ship.'+(e[0]>.03?' More grid points will bring it closer.':''));
+  }catch(err){$('bMsg').textContent='The grid could not be baked: '+err.message;}btns.forEach(b=>b.disabled=false);},30);
+}
+$('bExp').addEventListener('click',()=>bakeExport(false));
+$('hExp').addEventListener('click',()=>bakeExport(true));
 
 // ---------- export: Godot 4 gravity volumes (older, stepped) ----------
 function buildGodot(n){
