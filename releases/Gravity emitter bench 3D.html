@@ -158,6 +158,18 @@ input[type=range]{width:100%;accent-color:var(--ink);min-height:28px}
     <option value="mirTower">Mirrored twin-ring tower (no drift)</option>
     <option value="mirSand">Mirrored deck sandwich (no drift)</option>
     <option value="mirCage">Mirrored rod cage (no drift)</option>
+    <optgroup label="Flat decks">
+    <option value="barrel">Six-ring long tower</option>
+    <option value="cosine">Round hull, eight rods, full-length decks</option>
+    <option value="globe">Globe, six latitude rings</option>
+    <option value="raft">Wide rod raft</option>
+    <option value="cores">Fourteen-core hexagon plates</option>
+    <option value="frames">Square frame tower</option>
+    <option value="washer">Ring deck with an open middle</option>
+    <option value="slab">Attract-only slab, no negative mass (no drift)</option>
+    <option value="twinbay">Side-by-side bays, opposite downs (no drift)</option>
+    <option value="square">Four-sided wraparound decks (no drift)</option>
+    </optgroup>
     <option value="custom">Custom</option>
   </select>
   <p id="presetNote"></p>
@@ -829,7 +841,38 @@ const PRESETS={
     note:"<b>Two deck stacks sharing one middle plate.</b> Double-strength positive rings lie on the centre plane, with negative rings above and below. Down is toward the middle from both sides, so the lower decks are upside down relative to the upper ones. The two halves balance, so the ship stays put when the gravity comes on."},
   mirCage:{norm:1,span:200,zone:Z(0,16,0,70,10,20,'down'),
     em:()=>[[0,1e14],[32,-.5e14],[-32,-.5e14]].flatMap(p=>[E('axis',0,p[0],-16,p[1],{L:120}),E('axis',0,p[0],16,p[1],{L:120})]),
-    note:"<b>The four-rod cage, mirrored through the keel plane.</b> Two double-strength positive rods run along the middle, with a negative pair above and another below. Down is toward the middle from both sides, so the lower decks are upside down relative to the upper ones. The two halves balance, so the ship stays put when the gravity comes on."}
+    note:"<b>The four-rod cage, mirrored through the keel plane.</b> Two double-strength positive rods run along the middle, with a negative pair above and another below. Down is toward the middle from both sides, so the lower decks are upside down relative to the upper ones. The two halves balance, so the ship stays put when the gravity comes on."},
+  // Flat-deck set: positions and strength ratios were fitted so the green box stays level and even
+  barrel:{norm:1,span:250,zone:Z(0,0,0,80,28,28,'left'),
+    em:()=>[[21,.166],[41,.369],[70,2.096]].flatMap(p=>[-1,1].map(s=>E('torus',s*p[0],0,0,-s*p[1]*1e14,{R:30}))),
+    note:"<b>A tall tower of round decks, floors toward the stern.</b> Six rings run along the hull, positive aft and negative forward, strongest at the two ends. The weaker rings in between keep the pull even along 80 m, about 20 decks, where the twin-ring tower manages 24 m."},
+  cosine:{norm:1,span:230,zone:Z(0,0,0,90,24,32,'down'),
+    em:()=>[[36,.364],[72,.602]].flatMap(p=>[-1,1].flatMap(s=>[-1,1].map(q=>E('axis',0,s*34*Math.sin(p[0]*Math.PI/180),q*34*Math.cos(p[0]*Math.PI/180),-s*p[1]*1e14,{L:150})))),
+    note:"<b>Level decks running the length of a round hull.</b> Eight rods lie on a circle around the hull, positive below and negative above, with the rods nearest the keel and the roof strongest. That spacing holds the pull straight down through about six decks, far more height than the four-rod cage."},
+  globe:{norm:1,span:170,zone:Z(0,0,0,36,36,36,'down'),
+    em:()=>[[11,.192],[38,.717],[66,.497]].flatMap(p=>[-1,1].map(s=>E('torus',0,s*42*Math.sin(p[0]*Math.PI/180),0,-s*p[1]*1e14,{R:42*Math.cos(p[0]*Math.PI/180),pit:90}))),
+    note:"<b>A ball-shaped ship with a full stack of level decks.</b> Six rings sit on a sphere like lines of latitude, positive on the lower half and negative on the upper half. Gravity inside is close to uniform in every direction, so a 36 m cube of decks fits in the middle."},
+  raft:{norm:1,span:230,zone:Z(0,0,0,90,12,48,'down'),
+    em:()=>[[0,.24],[14,.255],[31,.482]].flatMap(p=>[-1,1].flatMap(s=>(p[0]?[-1,1]:[1]).map(q=>E('axis',0,s*17,q*p[0],-s*p[1]*1e14,{L:150})))),
+    note:"<b>A wide, low carrier deck.</b> Five positive rods lie under the floor and five negative rods over the ceiling, with the outermost rods strongest so the sides do not sag. It gives about three decks, each 90 m long and 48 m across."},
+  cores:{norm:1,span:170,zone:Z(0,0,0,36,12,36,'down'),
+    em:()=>[-1,1].flatMap(s=>[E('point',0,s*26,0,-s*.112e14,{a:12})].concat([0,1,2,3,4,5].map(i=>E('point',37*Math.cos(i*Math.PI/3),s*26,37*Math.sin(i*Math.PI/3),-s*.254e14,{a:12})))),
+    note:"<b>Separate cores, with no rings or rods.</b> Seven large positive cores sit below the decks and seven negative ones above, each set a hexagon with one in the middle. The cores need about 20 m of clearance from the decks, because the floor dimples toward each one up close."},
+  frames:{norm:1,span:190,zone:Z(0,0,0,34,44,34,'down'),
+    em:()=>[[22,.059],[53,.52]].flatMap(p=>[-1,1].flatMap(s=>[-1,1].flatMap(q=>[E('axis',0,s*p[0],q*30,-s*p[1]*1e14,{L:60}),E('axis',q*30,s*p[0],0,-s*p[1]*1e14,{L:60,yaw:90})]))),
+    note:"<b>A square tower block.</b> Four square frames of rods stand one above another, two positive below and two negative above. It holds about eleven square decks of 34 by 34 m, and the sides of the tower stay open between the frames."},
+  washer:{norm:1,span:200,zone:Z(0,0,42,24,12,30,'down'),
+    em:()=>[[26,.411],[44,.532],[64,1.573]].flatMap(p=>[-1,1].map(s=>E('torus',0,s*18,0,-s*p[1]*1e14,{R:p[0],pit:90,a:8}))),
+    note:"<b>A flat ring of decks around an open middle.</b> Three rings below and three above, with nothing on the centreline, so a drive, hangar or shaft can pass through. You can walk the whole way round on level floor. The green box marks one stretch of it."},
+  slab:{norm:1,span:190,zone:Z(0,14,0,34,6,34,'down'),
+    em:()=>[E('torus',0,0,0,.169e14,{R:10,pit:90,a:8}),E('torus',0,0,0,.692e14,{R:27,pit:90,a:8}),E('torus',0,13,0,3.98e14,{R:62,pit:90,a:8}),E('torus',0,-13,0,3.98e14,{R:62,pit:90,a:8})],
+    note:"<b>Flat decks with no negative mass at all.</b> Two small positive rings lie on the middle plane, and two large ones around the rim stop the floor curving at the edges. Decks sit on both faces with down toward the middle, and the ship stays put when the gravity comes on. The cost is that the ship has real mass, so it pulls on everything nearby."},
+  twinbay:{norm:1,span:220,zone:Z(0,0,21,90,10,18,'down'),
+    em:()=>[[8,.9],[31,.53]].flatMap(p=>[-1,1].flatMap(s=>[-1,1].map(q=>E('axis',0,s*15,q*p[0],-s*q*p[1]*1e14,{L:150})))),
+    note:"<b>Two long bays side by side with opposite downs.</b> On one side of the hull the floor is toward the bottom, and on the other side it is toward the top. The two bays cancel each other, so the ship stays put when the gravity comes on. Gravity turns over in the gap between them, so keep that for a bulkhead or a flip corridor."},
+  square:{norm:1,span:220,zone:Z(0,-33,0,80,8,34,'down'),
+    em:()=>[[21.24,[-.403,-.111,-.153,-.111]],[48.96,[-1.933,1.065,.463,1.065]]].flatMap(p=>[0,1,2,3].flatMap(f=>p[1].map((m,i)=>{const t=f*Math.PI/2,v=(i/2-1)*p[0];return E('axis',0,-p[0]*Math.cos(t)-v*Math.sin(t),-p[0]*Math.sin(t)+v*Math.cos(t),m*1e14,{L:150});}))),
+    note:"<b>Four flat decks joined around a square hull, floors toward the hull.</b> Negative rods around the core push outward and positive rods along the hull pull outward, with a negative rod at each hull corner to keep the sides flat. Each of the four sides is a level deck 80 m long and 34 m across, with about two decks per side. The innermost deck carries on round the corners, so you can walk the whole loop at 0.8 to 1 g. On the decks farther out, gravity breaks down at the corners, so close those off. The ship stays put when the gravity comes on."}
 };
 function driftOf(ems){ // unit vector the hull is pushed along at switch-on, or null if the layout holds still
   if(ems.length<2)return null;
