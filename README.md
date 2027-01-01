@@ -23,6 +23,7 @@ Open `index.html` in a browser. There is nothing to install or build.
 | --- | --- |
 | `index.html` | The 3D simulator, the main version. All of its code is in this file. |
 | `lib/three.min.js` | The three.js r128 graphics library that the 3D simulator uses. |
+| `lib/mannequin.js` | GDQuest's Mannequiny character, which goes into the Godot export as the test player. |
 | `2d/index.html` | The earlier 2D simulator. |
 | `blender/gravity_emitter_bench/` | Source of the Blender add-on (Blender 4.2 or later). |
 | `mac/` | Source of the Mac app, a small window around `index.html`, and the script that builds it. |
@@ -50,7 +51,9 @@ GitHub builds and tests the app on Macs each time `index.html`, `lib/` or `mac/`
 - Set the ship's length, height and width first. The grid covers that box plus up to 25 m around it.
 - The outer edge is trimmed from the outside in, up to where gravity reaches 0.15 g, and fades to zero there. Weak spots inside the ship, or enclosed by stronger gravity, stay in. Both limits can be changed.
 - One strength value from 0 to 1 scales the whole field for off, charging up and on.
+- **Download it with hallways and stairs** also lays rooms, hallways, ramps and staircases along the auto deck levels inside the ship box. In the Godot editor you drag a hallway's points and its floor, walls and ceiling follow, staying square to the gravity. Rooms have their size and doors in the Inspector.
+- The test player turns only as you turn it in the air, with roll on Q and E or LB and RB. Landing more than 20° from upright sideways, or 45° front to back, is a fall. It has first and third person views.
 
 ## License
 
-CC0 1.0 (public domain), see `LICENSE`. Two parts keep their own licenses: the Blender add-on is GPL-3.0-or-later, and three.js is MIT.
+CC0 1.0 (public domain), see `LICENSE`. Three parts keep their own licenses: the Blender add-on is GPL-3.0-or-later, three.js is MIT, and the mannequin in `lib/mannequin.js` is CC BY 4.0, by [GDQuest and contributors](https://www.gdquest.com/) (character by Luciano Muñoz).
